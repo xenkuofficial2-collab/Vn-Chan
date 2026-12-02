@@ -1,5 +1,4 @@
 diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
-index 0000000..1111111 100644
 --- a/crates/yu-font/src/render.rs
 +++ b/crates/yu-font/src/render.rs
 @@ -506,58 +506,152 @@
