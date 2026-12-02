@@ -45,18 +45,20 @@ for name, scale in DENSITIES.items():
     square.save(directory / "ic_launcher.png", optimize=True)
 
 (RES / "mipmap-anydpi-v26/ic_launcher.xml").write_text(
-    '<?xml version="1.0" encoding="utf-8"?>\\n'
-    '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\\n'
-    '    <background android:drawable="@color/ic_launcher_background" />\\n'
-    '    <foreground android:drawable="@mipmap/ic_launcher_foreground" />\\n'
-    '</adaptive-icon>\\n',
+    """<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/ic_launcher_background" />
+    <foreground android:drawable="@mipmap/ic_launcher_foreground" />
+</adaptive-icon>
+""",
     encoding="utf-8",
 )
 (RES / "values/ic_launcher_colors.xml").write_text(
-    '<?xml version="1.0" encoding="utf-8"?>\\n'
-    '<resources>\\n'
-    '    <color name="ic_launcher_background">#00000000</color>\\n'
-    '</resources>\\n',
+    """<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#00000000</color>
+</resources>
+""",
     encoding="utf-8",
 )
 print("transparent crowned portrait launcher icons generated")
