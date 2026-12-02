@@ -141,13 +141,14 @@ class YurisActivity : Activity(), SurfaceHolder.Callback {
                     put("data_root", root.absolutePath)
                     put("save_root", saveRoot.absolutePath)
                     put("entry", "SYSTEM_START")
-                    // YU-RIS's Windows default face (MS Gothic) is not installed on Android.
-                    // Supply Android's Japanese system face as the HOST DEFAULT only. The runtime
-                    // keeps explicit in-game FONT selections and game-provided fonts; this prevents
-                    // an unresolved script default from producing a completely blank dialogue layer.
-                    val fallbackFont = Fonts.systemFallback()
-                    if (File(fallbackFont).isFile) put("font_file", fallbackFont)
-                    else android.util.Log.e("NyanroidYU", "No readable system fallback font at $fallbackFont")
+                    // The game assumes MS Gothic's half-width Latin metrics. Android's
+                    // ordinary Noto Sans CJK face is proportional for Latin and produces
+                    // the visible random-looking gaps in translated dialogue. Use the Mono
+                    // CJK face on Android 10+; this is a host DEFAULT, not a lock, so explicit
+                    // in-game font choices and game-provided fonts still take precedence.
+                    val fallbackFamily = Fonts.yurisDefaultFamily(Build.VERSION.SDK_INT)
+                    put("font", fallbackFamily)
+                    android.util.Log.i("NyanroidYU", "YU-RIS host default font family: $fallbackFamily")
                     // GPU rendering presents straight to SurfaceView. The old "soft"
                     // path copied every frame through CPU pixels and a Bitmap.
                     put("backend", "wgpu")
