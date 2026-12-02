@@ -56,8 +56,13 @@ jobs:
           set -euo pipefail
           grep -Fq 'android:icon="@mipmap/ic_launcher"' android/app/src/main/AndroidManifest.xml
           grep -Fq 'android:roundIcon="@mipmap/ic_launcher"' android/app/src/main/AndroidManifest.xml
-          grep -Fq 'val fallbackFont = Fonts.systemFallback()' android/app/src/main/java/dev/nyanroid/YurisActivity.kt
-          grep -Fq 'put("font_file", fallbackFont)' android/app/src/main/java/dev/nyanroid/YurisActivity.kt
+          grep -Fq 'val fallbackFamily = Fonts.yurisDefaultFamily(Build.VERSION.SDK_INT)' android/app/src/main/java/dev/nyanroid/YurisActivity.kt
+          grep -Fq 'put("font", fallbackFamily)' android/app/src/main/java/dev/nyanroid/YurisActivity.kt
+          grep -Fq 'if (sdkInt >= 29) "Noto Sans Mono CJK JP"' android/app/src/main/java/dev/nyanroid/Fonts.kt
+          if grep -Fq 'put("font_file"' android/app/src/main/java/dev/nyanroid/YurisActivity.kt; then
+            echo "YU-RIS must select a host default family, not inject the first TTC face by file path"
+            exit 1
+          fi
 
       - name: Apply the maintained patch to the pinned upstream
         run: |
