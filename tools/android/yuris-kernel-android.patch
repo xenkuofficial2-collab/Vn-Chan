@@ -206,7 +206,7 @@ diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
 +    }
 +    (out, -r, -r)
 +}
-@@ -793,0 +794,66 @@
+@@ -793,0 +824,66 @@
 +#[cfg(test)]
 +mod dilation_optimization_tests {
 +    use super::*;
