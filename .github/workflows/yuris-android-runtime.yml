@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - feature/yuris-runtime-integration
+      - feature/yuris-outline-edt
     paths:
       - ".github/workflows/yuris-android-runtime.yml"
       - "tools/android/build-yuris-runtime.sh"
