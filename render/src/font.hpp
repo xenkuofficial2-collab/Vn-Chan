@@ -64,7 +64,10 @@ private:
     static constexpr int kSize = 2048;
     std::vector<uint8_t> pixels_;
     int penX_ = 1, penY_ = 1, rowHeight_ = 0;
+    struct DirtyRect { int x, y, w, h; };
     bool dirty_ = false;
+    bool fullDirty_ = false;
+    std::vector<DirtyRect> dirtyRects_;
     GLuint texture_ = 0;
     std::unordered_map<uint64_t, Glyph> glyphs_;
     std::unordered_map<uint64_t, Glyph> edges_;

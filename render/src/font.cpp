@@ -137,6 +137,10 @@ bool FontAtlas::reserve(int w, int h, int& x, int& y) {
         std::fill(pixels_.begin(), pixels_.end(), 0);
         glyphs_.clear();
         edges_.clear();
+        // The GPU atlas still contains the previous generation; clear it on the next flush.
+        fullDirty_ = true;
+        dirty_ = true;
+        dirtyRects_.clear();
         ++generation_;
         penX_ = penY_ = 1;
         rowHeight_ = 0;
@@ -146,6 +150,7 @@ bool FontAtlas::reserve(int w, int h, int& x, int& y) {
     penX_ += w + 1;
     rowHeight_ = std::max(rowHeight_, h);
     dirty_ = true;
+    if (!fullDirty_) dirtyRects_.push_back({x, y, w, h});
     return true;
 }
 
@@ -155,9 +160,31 @@ const Glyph& FontAtlas::edge(uint32_t cp, int px, bool around, bool rightdown) {
     auto it = edges_.find(key);
     if (it != edges_.end()) return it->second;
     Glyph e{};
-    int x0, y0, w, h;
+    int x0 = 0, y0 = 0, w = 0, h = 0;
     std::vector<uint8_t> glyphAlpha;
-    if (valid_ && (around || rightdown) && rasterize(cp, px, glyphAlpha, x0, y0, w, h)) {
+    // The base glyph is already rasterized and cached in this same CPU atlas. Reuse its
+    // coverage instead of running rasterize() again (fake-bold faces otherwise do 9 stb passes).
+    if (valid_ && (around || rightdown)) {
+        const Glyph& base = glyph(cp, px);
+        if (base.x1 > base.x0 && base.y1 > base.y0) {
+            const int gx = static_cast<int>(std::lround(base.u0 * kSize));
+            const int gy = static_cast<int>(std::lround(base.v0 * kSize));
+            const int gx1 = static_cast<int>(std::lround(base.u1 * kSize));
+            const int gy1 = static_cast<int>(std::lround(base.v1 * kSize));
+            x0 = static_cast<int>(std::lround(base.x0));
+            y0 = static_cast<int>(std::lround(base.y0));
+            w = gx1 - gx;
+            h = gy1 - gy;
+            if (w > 0 && h > 0) {
+                glyphAlpha.resize(static_cast<size_t>(w) * h);
+                for (int row = 0; row < h; ++row)
+                    std::memcpy(&glyphAlpha[static_cast<size_t>(row) * w],
+                                &pixels_[static_cast<size_t>(gy + row) * kSize + gx],
+                                static_cast<size_t>(w));
+            }
+        }
+    }
+    if (!glyphAlpha.empty()) {
         const int x1 = x0 + w, y1 = y0 + h;
         {
             // The glyph's alpha, padded by 2 on each side (the font image's margin).
@@ -208,8 +235,21 @@ void FontAtlas::flush() {
     if (!dirty_) return;
     glBindTexture(GL_TEXTURE_2D, texture_);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kSize, kSize, GL_RED, GL_UNSIGNED_BYTE, pixels_.data());
+    if (fullDirty_) {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kSize, kSize, GL_RED, GL_UNSIGNED_BYTE, pixels_.data());
+    } else {
+        // GLES 3.0 row-length support lets each glyph upload directly from the full CPU atlas.
+        // This avoids transferring the entire 4 MiB texture for every newly encountered glyph.
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, kSize);
+        for (const DirtyRect& r : dirtyRects_) {
+            const uint8_t* region = pixels_.data() + static_cast<size_t>(r.y) * kSize + r.x;
+            glTexSubImage2D(GL_TEXTURE_2D, 0, r.x, r.y, r.w, r.h, GL_RED, GL_UNSIGNED_BYTE, region);
+        }
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    }
     dirty_ = false;
+    fullDirty_ = false;
+    dirtyRects_.clear();
 }
 
 }  // namespace nyan::render
