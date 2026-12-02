@@ -70,7 +70,7 @@ jobs:
     env:
       # The upstream build script reads Cargo's default ./target directory.
       # Cache that exact directory; the old cache pointed at runner.temp and was unused.
-      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      CARGO_TARGET_DIR: ${{ runner.temp }}/yuris-cargo-target
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Check out Nyanroid
@@ -131,7 +131,7 @@ jobs:
       - name: Cache compiled Rust outputs
         uses: actions/cache@v4
         with:
-          path: target
+          path: ${{ runner.temp }}/yuris-cargo-target
           key: yuris-cargo-target-${{ runner.os }}-ndk29-api27-${{ hashFiles('Cargo.lock', 'tools/android/build-yuris-runtime.sh', 'tools/android/yuris-kernel-android.patch') }}
           restore-keys: |
             yuris-cargo-target-${{ runner.os }}-ndk29-api27-
