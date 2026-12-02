@@ -50,22 +50,15 @@ object Fonts {
         (bundled(context) + added(context)).joinToString("|") { "${it.name}:${it.length()}" }
 
     /**
-     * Android's own font with Japanese characters: Noto Sans CJK on most devices (a variable font on
-     * recent ones, which the engine draws at its regular weight), else an older Japanese font, else
-     * the Latin Roboto.
+     * YU-RIS lays out legacy Latin glyphs in half-width cells. Android's normal
+     * Noto Sans CJK JP face is proportional for Latin, so it visibly separates
+     * words when used as the host default. Android 10+ ships the Mono CJK faces
+     * in NotoSansCJK-Regular.ttc; fontdb enumerates those TTC faces by family.
+     * Older Android releases do not expose the Mono CJK face, so retain their
+     * Japanese CJK fallback rather than selecting a Latin-only font.
      */
-    fun systemFallback(): String {
-        val dir = File("/system/fonts")
-        for (name in listOf("NotoSansCJK-Regular.ttc", "NotoSansCJKjp-Regular.otf", "NotoSansJP-Regular.otf",
-                "DroidSansJapanese.ttf", "DroidSansFallbackFull.ttf", "DroidSansFallback.ttf")) {
-            val f = File(dir, name)
-            if (f.exists()) return f.absolutePath
-        }
-        dir.listFiles()?.firstOrNull {
-            it.name.contains("Sans", true) && (it.name.contains("CJK", true) || it.name.contains("JP"))
-        }?.let { return it.absolutePath }
-        return File(dir, "Roboto-Regular.ttf").absolutePath
-    }
+    fun yurisDefaultFamily(sdkInt: Int): String =
+        if (sdkInt >= 29) "Noto Sans Mono CJK JP" else "Noto Sans CJK JP"
 
     /** A Windows face name as players know it: "Meiryo (メイリオ)". */
     fun displayName(face: String): String {
