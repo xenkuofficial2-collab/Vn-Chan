@@ -2,22 +2,47 @@ diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
 index e83f0a5..142d380 100644
 --- a/crates/yu-font/src/render.rs
 +++ b/crates/yu-font/src/render.rs
-@@ -514,39 +514,46 @@ fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
+@@ -514,39 +514,71 @@ fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
      let full = (r as f32 - 0.5).max(0.0);
      let zero = r as f32 + 0.5;
      let search = r + 1;
 +
-+    // Search offsets once per call, nearest first, so the first covered
-+    // source pixel is the exact nearest one. Scanning the full square for
-+    // every output pixel and only then taking the minimum gives the same
-+    // distance, but reads up to twenty-five neighbours per pixel.
-+    let mut offsets = Vec::with_capacity(((search * 2 + 1) * (search * 2 + 1)) as usize);
-+    for dy in -search..=search {
-+        for dx in -search..=search {
-+            offsets.push((dx, dy, dx * dx + dy * dy));
++    // Outline widths are validated to 1..=16. Cache the nearest-first
++    // neighbourhoods once per process: rebuilding and sorting this tiny
++    // vector for every newly encountered glyph was avoidable per-glyph work.
++    let local_offsets;
++    let offsets: &[(i32, i32, i32)] = if r <= 16 {
++        static OFFSETS: std::sync::OnceLock<Vec<Vec<(i32, i32, i32)>>> =
++            std::sync::OnceLock::new();
++        let all = OFFSETS.get_or_init(|| {
++            (0..=16)
++                .map(|radius| {
++                    let search = radius + 1;
++                    let mut values = Vec::with_capacity(
++                        ((search * 2 + 1) * (search * 2 + 1)) as usize,
++                    );
++                    for dy in -search..=search {
++                        for dx in -search..=search {
++                            values.push((dx, dy, dx * dx + dy * dy));
++                        }
++                    }
++                    values.sort_unstable_by_key(|&(_, _, d2)| d2);
++                    values
++                })
++                .collect()
++        });
++        &all[r as usize]
++    } else {
++        let mut values = Vec::with_capacity(((search * 2 + 1) * (search * 2 + 1)) as usize);
++        for dy in -search..=search {
++            for dx in -search..=search {
++                values.push((dx, dy, dx * dx + dy * dy));
++            }
 +        }
-+    }
-+    offsets.sort_unstable_by_key(|&(_, _, d2)| d2);
++        values.sort_unstable_by_key(|&(_, _, d2)| d2);
++        local_offsets = values;
++        &local_offsets
++    };
 +
      for y in 0..dh {
          for x in 0..dw {
@@ -69,7 +94,7 @@ index e83f0a5..142d380 100644
              let d = (best as f32).sqrt();
              let a = if d <= full {
                  255.0
-@@ -555,7 +562,7 @@ fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
+@@ -555,7 +587,7 @@ fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
              } else {
                  255.0 * (zero - d)
              };
