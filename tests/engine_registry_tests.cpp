@@ -14,7 +14,7 @@ int failures = 0;
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
-        std::printf("FAIL %s:%d: %s\\n", __FILE__, __LINE__, #condition); \
+        std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #condition); \
         ++failures; \
     } \
 } while (false)
@@ -75,7 +75,7 @@ int main() {
     testArchiveNamesAloneAreNotEnough();
     testSpecificProbePrecedenceOverExtensionFallback();
 
-    if (failures) std::printf("%d engine registry test(s) failed\\n", failures);
+    if (failures) std::printf("%d engine registry test(s) failed\n", failures);
     else std::puts("All engine registry tests passed");
     return failures ? 1 : 0;
 }
