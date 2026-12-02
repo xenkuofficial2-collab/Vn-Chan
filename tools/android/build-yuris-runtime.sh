@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Build the pinned upstream YU-RIS Android host and copy its JNI libraries
+# into Nyanroid. This does not build an APK or include game data.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+PIN="70adf3a455c95bcc6cbc566621e1cef37bb75d04"
+URL="https://github.com/NotFaceGUI/yuris-kernel.git"
+WORK="${YURIS_BUILD_WORKDIR:-${TMPDIR:-/tmp}/nyanroid-yuris-kernel-$PIN}"
+if [[ $# -gt 0 ]]; then ABIS=("$@"); else ABIS=(arm64-v8a); fi
+
+if ! command -v git >/dev/null 2>&1; then
+  echo "error: git is required" >&2; exit 2
+fi
+if [[ -z "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" ]]; then
+  echo "error: set ANDROID_HOME (or ANDROID_SDK_ROOT)" >&2; exit 2
+fi
+
+if [[ ! -d "$WORK/.git" ]]; then
+  rm -rf "$WORK"
+  git clone --filter=blob:none "$URL" "$WORK"
+fi
+git -C "$WORK" fetch --depth 1 origin "$PIN"
+git -C "$WORK" checkout --detach "$PIN"
+# A reused work dir still carries the previous run's edits, which would make
+# the patch apply fail on the second run.
+git -C "$WORK" checkout -- .
+
+# Apply the Android-specific upstream fixes maintained in this fork.
+if ! git -C "$WORK" apply --check "$ROOT/tools/android/yuris-kernel-android.patch"; then
+  echo "error: tools/android/yuris-kernel-android.patch does not apply to $PIN" >&2
+  echo "       regenerate it from a diff of a real upstream checkout; hunk" >&2
+  echo "       counts or context lines edited by hand will not apply." >&2
+  exit 1
+fi
+git -C "$WORK" apply "$ROOT/tools/android/yuris-kernel-android.patch"
+
+# Upstream builds look for FFmpeg relative to their own checkout. CI builds
+# FFmpeg once in Nyanroid, so point upstream at that exact, already-built tree.
+# Invoke with bash because the pinned upstream tree lacks the executable bit.
+(
+  cd "$WORK"
+  YURIS_FFMPEG_ANDROID_DIR="$ROOT/third_party/ffmpeg/android" \
+    YURIS_SO_ONLY=1 bash tools/android/build.sh "${ABIS[@]}"
+)
+
+for abi in "${ABIS[@]}"; do
+  case "$abi" in arm64-v8a|x86_64) ;;
+    *) echo "error: unsupported ABI: $abi" >&2; exit 2 ;;
+  esac
+  src="$WORK/android/app/src/main/jniLibs/$abi"
+  dst="$ROOT/android/app/src/main/jniLibs/$abi"
+  for lib in libyu_host_android.so libc++_shared.so; do
+    if [[ ! -s "$src/$lib" ]]; then
+      echo "error: upstream build did not produce $src/$lib" >&2; exit 1
+    fi
+  done
+  mkdir -p "$dst"
+  cp "$src/libyu_host_android.so" "$dst/"
+  cp "$src/libc++_shared.so" "$dst/"
+  echo "staged $abi YU-RIS host libraries in $dst"
+done
+
+echo "YU-RIS native libraries staged. They are not wired into game launch yet."

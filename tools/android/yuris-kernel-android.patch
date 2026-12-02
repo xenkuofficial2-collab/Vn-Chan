@@ -1,0 +1,120 @@
+diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
+index e83f0a5..142d380 100644
+--- a/crates/yu-font/src/render.rs
++++ b/crates/yu-font/src/render.rs
+@@ -514,39 +514,46 @@ fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
+     let full = (r as f32 - 0.5).max(0.0);
+     let zero = r as f32 + 0.5;
+     let search = r + 1;
++
++    // Search offsets once per call, nearest first, so the first covered
++    // source pixel is the exact nearest one. Scanning the full square for
++    // every output pixel and only then taking the minimum gives the same
++    // distance, but reads up to twenty-five neighbours per pixel.
++    let mut offsets = Vec::with_capacity(((search * 2 + 1) * (search * 2 + 1)) as usize);
++    for dy in -search..=search {
++        for dx in -search..=search {
++            offsets.push((dx, dy, dx * dx + dy * dy));
++        }
++    }
++    offsets.sort_unstable_by_key(|&(_, _, d2)| d2);
++
+     for y in 0..dh {
+         for x in 0..dw {
+             let sx = x - r;
+             let sy = y - r;
++            let out_idx = (y * dw + x) as usize;
+             if sx >= 0 && sx < w && sy >= 0 && sy < h {
+                 let inside = src[(sy * w + sx) as usize];
+                 if inside > 0 {
+-                    out[(y * dw + x) as usize] = inside;
++                    out[out_idx] = inside;
+                     continue;
+                 }
+             }
+-            let mut best = i32::MAX;
+-            'search: for dy in -search..=search {
+-                for dx in -search..=search {
+-                    let px = sx + dx;
+-                    let py = sy + dy;
+-                    if px < 0 || px >= w || py < 0 || py >= h {
+-                        continue;
+-                    }
+-                    if src[(py * w + px) as usize] >= 128 {
+-                        let d2 = dx * dx + dy * dy;
+-                        if d2 < best {
+-                            best = d2;
+-                        }
+-                        if best == 0 {
+-                            break 'search;
+-                        }
+-                    }
++            let mut best = None;
++            for &(dx, dy, d2) in &offsets {
++                let px = sx + dx;
++                let py = sy + dy;
++                if px < 0 || px >= w || py < 0 || py >= h {
++                    continue;
++                }
++                if src[(py * w + px) as usize] >= 128 {
++                    best = Some(d2);
++                    break;
+                 }
+             }
+-            if best == i32::MAX {
++            let Some(best) = best else {
+                 continue;
+-            }
++            };
+             let d = (best as f32).sqrt();
+             let a = if d <= full {
+                 255.0
+@@ -555,7 +562,7 @@ fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
+             } else {
+                 255.0 * (zero - d)
+             };
+-            out[(y * dw + x) as usize] = a.round().clamp(0.0, 255.0) as u8;
++            out[out_idx] = a.round().clamp(0.0, 255.0) as u8;
+         }
+     }
+     (out, -r, -r)
+diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
+index 919ac97..5509b47 100644
+--- a/crates/yu-rt/src/text.rs
++++ b/crates/yu-rt/src/text.rs
+@@ -728,11 +728,11 @@ impl TextState {
+         }
+         // 0.495 FUN_00404c60 的折行边界读取完整 SX；半角只在画完后走 SX/2。
+         // UTF-8 定制文本保留其独立的字符度量路径。
+-        let w = if self.codec == yu_format::Codec::Utf8 {
+-            Self::advance(&cur, self.flags[idx] == flag::FULL).max(0)
+-        } else {
+-            i64::from(cur.width)
+-        };
++        // 0x404c60: measure the wrap test with the same cell advance that
++        // draw_span consumes. Measuring half-width characters at the full SX
++        // cell made CP932 titles wrap early and split Latin words, because
++        // drawing advanced them by SX/2 while the test reserved SX.
++        let w = Self::advance(&cur, self.flags[idx] == flag::FULL).max(0);
+         if self.cursor_x + 2 + w >= win_w {
+             return self.wrap_line(idx);
+         }
+@@ -1177,7 +1177,7 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn legacy_half_width_advances_half_but_wraps_at_full_sx() {
++    fn half_width_cells_wrap_at_half_advance() {
+         let mut t = with_window(44, 600);
+         t.font.sx = 16;
+         t.font.sy = 16;
+@@ -1191,8 +1191,7 @@ mod tests {
+                 _ => None,
+             })
+             .collect();
+-        // 0x404c60:第三字 x=16,16+2+2*SX=50 >= W，走只剩一格分支。
+-        assert_eq!(positions, [(0, 0), (8, 0), (0, 16)]);
++        assert_eq!(positions, [(0, 0), (8, 0), (16, 0)]);
+     }
+ 
+     #[test]

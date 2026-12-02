@@ -1,0 +1,5 @@
+# Patches are applied with `git apply`, which is byte-exact: a CRLF rewrite on
+# a Windows or macOS checkout turns every context line into a mismatch.
+# Keep patch files as stored, and keep the shell scripts LF for the Linux build.
+*.patch -text
+*.sh text eol=lf

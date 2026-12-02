@@ -1,0 +1,154 @@
+name: Build YU-RIS Android runtime
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - feature/yuris-runtime-integration
+    paths:
+      - ".github/workflows/yuris-android-runtime.yml"
+      - "tools/android/build-yuris-runtime.sh"
+      - "tools/android/yuris-kernel-android.patch"
+      - "tools/android/build-ffmpeg.sh"
+      - "docs/yuris-integration.md"
+      - "android/app/src/main/**"
+      - "android/app/build.gradle*"
+  pull_request:
+    paths:
+      - ".github/workflows/yuris-android-runtime.yml"
+      - "tools/android/build-yuris-runtime.sh"
+      - "tools/android/yuris-kernel-android.patch"
+      - "tools/android/build-ffmpeg.sh"
+      - "docs/yuris-integration.md"
+      - "android/app/src/main/**"
+      - "android/app/build.gradle*"
+
+permissions:
+  contents: read
+
+jobs:
+  validate-upstream-patch:
+    name: Validate YU-RIS patch applies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out Nyanroid
+        uses: actions/checkout@v4
+
+      # The patch is applied at build time, so a malformed hunk costs a full
+      # FFmpeg + NDK build before failing. Verify it against the pinned
+      # upstream first: this job finishes in seconds and gates the build.
+      - name: Apply the maintained patch to the pinned upstream
+        run: |
+          set -euo pipefail
+          pin=70adf3a455c95bcc6cbc566621e1cef37bb75d04
+          upstream="$RUNNER_TEMP/yuris-kernel"
+          git clone --filter=blob:none --no-checkout \
+            https://github.com/NotFaceGUI/yuris-kernel.git "$upstream"
+          git -C "$upstream" checkout --detach "$pin"
+          git -C "$upstream" apply --check "$GITHUB_WORKSPACE/tools/android/yuris-kernel-android.patch"
+          git -C "$upstream" apply "$GITHUB_WORKSPACE/tools/android/yuris-kernel-android.patch"
+          git -C "$upstream" --no-pager diff --stat
+
+  build-android-runtime:
+    name: Build Android native libraries
+    needs: validate-upstream-patch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out Nyanroid
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl xz-utils
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+
+      - name: Install pinned Android NDK
+        run: |
+          sdkmanager "ndk;29.0.14206865" "cmake;3.31.6"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Cache Rust dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: yuris-cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            yuris-cargo-${{ runner.os }}-
+
+      - name: Cache compiled Rust outputs
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/yuris-cargo-target
+          key: yuris-cargo-target-${{ runner.os }}-ndk29-api27-70adf3a455c95bcc6cbc566621e1cef37bb75d04
+          restore-keys: |
+            yuris-cargo-target-${{ runner.os }}-ndk29-api27-
+
+      - name: Cache FFmpeg build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/yuris-ffmpeg
+            third_party/ffmpeg/src/ffmpeg-7.1.1.tar.xz
+            third_party/ffmpeg/android
+          key: yuris-ffmpeg-7.1.1-ndk29-api27-${{ runner.os }}-${{ hashFiles('tools/android/build-ffmpeg.sh') }}
+          restore-keys: |
+            yuris-ffmpeg-7.1.1-ndk29-api27-${{ runner.os }}-
+
+      - name: Build FFmpeg Android dependencies
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_HOME }}
+          API_LEVEL: "27"
+        run: bash tools/android/build-ffmpeg.sh arm64-v8a x86_64
+
+      - name: Build pinned YU-RIS host libraries
+        env:
+          ANDROID_API: "27"
+        run: bash tools/android/build-yuris-runtime.sh arm64-v8a x86_64
+
+      - name: Set up Gradle caching
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Nyanroid Android debug APK
+        working-directory: android
+        run: bash ./gradlew assembleDebug
+
+      - name: Upload Nyanroid APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyanroid-yuris-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload native runtime artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yuris-android-native-libs
+          path: |
+            android/app/src/main/jniLibs/arm64-v8a/libyu_host_android.so
+            android/app/src/main/jniLibs/arm64-v8a/libc++_shared.so
+            android/app/src/main/jniLibs/x86_64/libyu_host_android.so
+            android/app/src/main/jniLibs/x86_64/libc++_shared.so
+          if-no-files-found: error
+          retention-days: 14
