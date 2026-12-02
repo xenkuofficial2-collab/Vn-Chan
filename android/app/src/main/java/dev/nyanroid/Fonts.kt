@@ -60,6 +60,30 @@ object Fonts {
     fun yurisDefaultFamily(sdkInt: Int): String =
         if (sdkInt >= 29) "Noto Sans Mono CJK JP" else "Noto Sans CJK JP"
 
+    /**
+     * Android's own font with Japanese characters for the legacy native renderer.
+     * NativeBridge.create expects a readable font file path for engines that need a host fallback.
+     */
+    fun systemFallback(): String {
+        val dir = File("/system/fonts")
+        for (name in listOf(
+            "NotoSansCJK-Regular.ttc",
+            "NotoSansCJKjp-Regular.otf",
+            "NotoSansJP-Regular.otf",
+            "DroidSansJapanese.ttf",
+            "DroidSansFallbackFull.ttf",
+            "DroidSansFallback.ttf"
+        )) {
+            val file = File(dir, name)
+            if (file.isFile && file.canRead()) return file.absolutePath
+        }
+        dir.listFiles()?.firstOrNull {
+            it.isFile && it.canRead() && it.name.contains("Sans", true) &&
+                (it.name.contains("CJK", true) || it.name.contains("JP", true))
+        }?.let { return it.absolutePath }
+        return File(dir, "Roboto-Regular.ttf").absolutePath
+    }
+
     /** A Windows face name as players know it: "Meiryo (メイリオ)". */
     fun displayName(face: String): String {
         val english = mapOf(
