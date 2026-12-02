@@ -611,11 +611,22 @@ void StageRenderer::begin(int targetW, int targetH) {
 
 void StageRenderer::flush() {
     if (batch_.empty()) return;
-    if (batchMode_ == Mode::Glyph) {  // upload glyphs rasterised for this batch (whichever font)
-        font_->flush();
-        for (auto& [k, a] : fonts_) {
-            if (a) a->flush();
+    if (batchMode_ == Mode::Glyph) {
+        // A glyph batch references exactly one atlas (batchTex_). Flushing every loaded
+        // font here needlessly walks and potentially uploads unrelated atlases at every
+        // texture/mode boundary. Resolve the owning atlas and upload only that one.
+        FontAtlas* batchAtlas = nullptr;
+        if (font_ && font_->texture() == batchTex_) {
+            batchAtlas = font_.get();
+        } else {
+            for (auto& [key, atlas] : fonts_) {
+                if (atlas && atlas->texture() == batchTex_) {
+                    batchAtlas = atlas.get();
+                    break;
+                }
+            }
         }
+        if (batchAtlas) batchAtlas->flush();
     }
     glUniform1i(uMode_, static_cast<int>(batchMode_));
     glUniform1i(uPremul_, premul_ ? 1 : 0);
