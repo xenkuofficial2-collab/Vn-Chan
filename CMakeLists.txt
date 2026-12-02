@@ -45,6 +45,11 @@ if(BUILD_TESTING)
   add_executable(nyan_yuris_tests tests/yuris_tests.cpp)
   target_link_libraries(nyan_yuris_tests PRIVATE nyan_core)
   add_test(NAME nyan_yuris_tests COMMAND nyan_yuris_tests)
+
+  # Engine registry: names, case-insensitive detection, and false-positive guards.
+  add_executable(nyan_engine_registry_tests tests/engine_registry_tests.cpp)
+  target_link_libraries(nyan_engine_registry_tests PRIVATE nyan_core)
+  add_test(NAME nyan_engine_registry_tests COMMAND nyan_engine_registry_tests)
 endif()
 
 # A companion folder of your own, git-ignored: tests and tools that need the games themselves.
