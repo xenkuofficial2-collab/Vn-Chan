@@ -57,14 +57,19 @@ jobs:
     needs: validate-upstream-patch
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      # The upstream build script reads Cargo's default ./target directory.
+      # Cache that exact directory; the old cache pointed at runner.temp and was unused.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      CARGO_INCREMENTAL: "0"
     steps:
       - name: Check out Nyanroid
         uses: actions/checkout@v4
 
-      - name: Install build dependencies
+      - name: Verify preinstalled build tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential curl xz-utils
+          set -euo pipefail
+          for tool in git make curl xz tar sha256sum; do command -v "$tool"; done
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -74,12 +79,9 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: "platform-tools"
-
       - name: Install pinned Android NDK
         run: |
-          sdkmanager "ndk;29.0.14206865" "cmake;3.31.6"
+          sdkmanager "ndk;29.0.14206865"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
 
@@ -101,8 +103,8 @@ jobs:
       - name: Cache compiled Rust outputs
         uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/yuris-cargo-target
-          key: yuris-cargo-target-${{ runner.os }}-ndk29-api27-70adf3a455c95bcc6cbc566621e1cef37bb75d04
+          path: target
+          key: yuris-cargo-target-${{ runner.os }}-ndk29-api27-${{ hashFiles('Cargo.lock', 'tools/android/build-yuris-runtime.sh', 'tools/android/yuris-kernel-android.patch') }}
           restore-keys: |
             yuris-cargo-target-${{ runner.os }}-ndk29-api27-
 
