@@ -159,3 +159,13 @@ must not be treated as proof of a particular binary layout.
 - Do not remove or replace existing Nyanroid engine implementations.
 - Do not advertise a game/version as supported until it passes the test
   matrix above.
+
+
+## Dialogue layout and text-effect performance follow-up
+
+The maintained Android patch targets the pinned `yuris-kernel` revision above.
+
+- **Wrapping:** legacy CP932 half-width characters are drawn with `SX / 2` advance. The wrap check now uses the same `TextState::advance()` calculation as `draw_span()`, avoiding a full-cell reservation that caused premature wraps and broken-looking Latin dialogue spacing. Full-width cells still use `SX`; UTF-8 continues through the same character-aware advance function.
+- **Outline dilation:** candidate offsets are ordered nearest-first so the first covered source pixel is the true nearest pixel. The sorted offset neighborhoods are now cached once per radius with `OnceLock`, avoiding repeated allocation and sorting for each new glyph.
+
+The renderer still has a separate nine-offset composition path for outline styles (`SET=1..10`). The changes above reduce glyph-generation overhead but do not remove those nine draw passes. A further optimization must preserve the exact order and `DRAWMODE` replace/blend semantics; do not simply disable outline or shadow. Track the remaining work in Vn-Chan issue #2.
