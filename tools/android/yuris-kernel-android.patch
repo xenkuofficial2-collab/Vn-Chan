@@ -62,7 +62,7 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
 --- a/crates/yu-font/src/render.rs
 +++ b/crates/yu-font/src/render.rs
-@@ -1,792 +1,850 @@
+@@ -1,792 +1,962 @@
 -//! Style composition: outline, shadow, color/gradient, rotation, composite.
 -//!
 -//! Fixed pipeline (see `docs/font-contract.md`):
@@ -1335,88 +1335,200 @@ diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
 +    }
 +}
 +
-+/// Dilate a coverage mask by `radius` px with a round kernel and a 1 px AA
-+/// band. Returns `(coverage, origin_x, origin_y)` where the origin is
-+/// `(-radius, -radius)` relative to the source.
-+#[derive(Clone, Copy)]
-+struct DilationOffset {
-+    dx: i32,
-+    dy: i32,
-+    distance_sq: i32,
-+    alpha: u8,
-+}
-+
-+fn build_dilation_offsets(radius: i32) -> Vec<DilationOffset> {
-+    let r = radius.max(0);
-+    let search = r + 1;
-+    let full = (r as f32 - 0.5).max(0.0);
-+    let zero = r as f32 + 0.5;
-+    let mut offsets = Vec::with_capacity(((search * 2 + 1) * (search * 2 + 1)) as usize);
-+    for dy in -search..=search {
-+        for dx in -search..=search {
-+            let distance_sq = dx * dx + dy * dy;
-+            let distance = (distance_sq as f32).sqrt();
-+            let alpha = if distance <= full {
-+                255.0
-+            } else if distance >= zero {
-+                0.0
-+            } else {
-+                255.0 * (zero - distance)
-+            };
-+            let alpha = alpha.round().clamp(0.0, 255.0) as u8;
-+            if alpha != 0 {
-+                offsets.push(DilationOffset { dx, dy, distance_sq, alpha });
-+            }
++/// Exact squared-Euclidean distance transform (Felzenszwalb/Huttenlocher).
++/// Reuses caller-owned scratch arrays so each scanline does not allocate.
++fn edt_1d(
++    input: &[f64],
++    output: &mut [f64],
++    sites: &mut [usize],
++    boundaries: &mut [f64],
++) {
++    let n = input.len();
++    let Some(first) = input.iter().position(|v| v.is_finite()) else {
++        output.fill(f64::INFINITY);
++        return;
++    };
++    let mut k = 0usize;
++    sites[0] = first;
++    boundaries[0] = f64::NEG_INFINITY;
++    boundaries[1] = f64::INFINITY;
++    for q in (first + 1)..n {
++        if !input[q].is_finite() {
++            continue;
 +        }
++        let mut p = sites[k];
++        let mut cross = ((input[q] + (q * q) as f64)
++            - (input[p] + (p * p) as f64))
++            / (2.0 * (q - p) as f64);
++        while k > 0 && cross <= boundaries[k] {
++            k -= 1;
++            p = sites[k];
++            cross = ((input[q] + (q * q) as f64)
++                - (input[p] + (p * p) as f64))
++                / (2.0 * (q - p) as f64);
++        }
++        k += 1;
++        sites[k] = q;
++        boundaries[k] = cross;
++        boundaries[k + 1] = f64::INFINITY;
 +    }
-+    offsets.sort_unstable_by_key(|offset| offset.distance_sq);
-+    offsets
++    let mut envelope = 0usize;
++    for q in 0..n {
++        while boundaries[envelope + 1] < q as f64 {
++            envelope += 1;
++        }
++        let p = sites[envelope];
++        let delta = q as f64 - p as f64;
++        output[q] = delta * delta + input[p];
++    }
 +}
 +
-+fn cached_dilation_offsets(radius: usize) -> &'static [DilationOffset] {
-+    static OFFSETS: OnceLock<[OnceLock<Vec<DilationOffset>>; 17]> = OnceLock::new();
-+    OFFSETS.get_or_init(|| std::array::from_fn(|_| OnceLock::new()))[radius]
-+        .get_or_init(|| build_dilation_offsets(radius as i32))
-+        .as_slice()
-+}
-+
++/// Dilate a coverage mask by a round kernel with a 1 px AA band.
++/// The linear-time distance transform replaces the old per-pixel search
++/// over every kernel offset (which grew quadratically with outline width).
 +fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
 +    let r = radius.max(0);
 +    let dw = w + r * 2;
 +    let dh = h + r * 2;
-+    let mut out = vec![0u8; (dw * dh) as usize];
-+    let dynamic_offsets;
-+    let offsets = if r <= 16 {
-+        cached_dilation_offsets(r as usize)
-+    } else {
-+        dynamic_offsets = build_dilation_offsets(r);
-+        &dynamic_offsets
-+    };
-+    for y in 0..dh {
-+        for x in 0..dw {
-+            let sx = x - r;
-+            let sy = y - r;
-+            let dst = (y * dw + x) as usize;
-+            if sx >= 0 && sx < w && sy >= 0 && sy < h {
-+                let inside = src[(sy * w + sx) as usize];
-+                if inside > 0 {
-+                    out[dst] = inside;
-+                    continue;
-+                }
-+            }
-+            for offset in offsets {
-+                let px = sx + offset.dx;
-+                let py = sy + offset.dy;
-+                if px >= 0 && px < w && py >= 0 && py < h
-+                    && src[(py * w + px) as usize] >= 128
-+                {
-+                    out[dst] = offset.alpha;
-+                    break;
-+                }
++    let width = dw as usize;
++    let height = dh as usize;
++    let mut out = vec![0u8; width * height];
++    let mut distances = vec![f64::INFINITY; width * height];
++    for y in 0..height {
++        let sy = y as i32 - r;
++        if sy < 0 || sy >= h {
++            continue;
++        }
++        for x in 0..width {
++            let sx = x as i32 - r;
++            if sx >= 0 && sx < w && src[(sy * w + sx) as usize] >= 128 {
++                distances[y * width + x] = 0.0;
 +            }
 +        }
 +    }
++    let max_dim = width.max(height);
++    let mut line = vec![f64::INFINITY; max_dim];
++    let mut transformed = vec![f64::INFINITY; max_dim];
++    let mut sites = vec![0usize; max_dim];
++    let mut boundaries = vec![0.0f64; max_dim + 1];
++    for y in 0..height {
++        let row = y * width;
++        line[..width].copy_from_slice(&distances[row..row + width]);
++        edt_1d(
++            &line[..width],
++            &mut transformed[..width],
++            &mut sites[..width],
++            &mut boundaries[..=width],
++        );
++        distances[row..row + width].copy_from_slice(&transformed[..width]);
++    }
++    for x in 0..width {
++        for y in 0..height {
++            line[y] = distances[y * width + x];
++        }
++        edt_1d(
++            &line[..height],
++            &mut transformed[..height],
++            &mut sites[..height],
++            &mut boundaries[..=height],
++        );
++        for y in 0..height {
++            distances[y * width + x] = transformed[y];
++        }
++    }
++    let full = (r as f32 - 0.5).max(0.0);
++    let zero = r as f32 + 0.5;
++    for y in 0..height {
++        let sy = y as i32 - r;
++        for x in 0..width {
++            let sx = x as i32 - r;
++            let index = y * width + x;
++            if sx >= 0 && sx < w && sy >= 0 && sy < h {
++                let inside = src[(sy * w + sx) as usize];
++                if inside > 0 {
++                    out[index] = inside;
++                    continue;
++                }
++            }
++            let d2 = distances[index];
++            if !d2.is_finite() {
++                continue;
++            }
++            let d = (d2 as f32).sqrt();
++            let alpha = if d <= full {
++                255.0
++            } else if d >= zero {
++                0.0
++            } else {
++                255.0 * (zero - d)
++            };
++            out[index] = alpha.round().clamp(0.0, 255.0) as u8;
++        }
++    }
 +    (out, -r, -r)
++}
++
++#[cfg(test)]
++mod dilation_distance_transform_tests {
++    use super::*;
++
++    fn reference(src: &[u8], w: i32, h: i32, radius: i32) -> Vec<u8> {
++        let r = radius.max(0);
++        let dw = w + r * 2;
++        let dh = h + r * 2;
++        let mut out = vec![0u8; (dw * dh) as usize];
++        let full = (r as f32 - 0.5).max(0.0);
++        let zero = r as f32 + 0.5;
++        for y in 0..dh {
++            for x in 0..dw {
++                let sx = x - r;
++                let sy = y - r;
++                let index = (y * dw + x) as usize;
++                if sx >= 0 && sx < w && sy >= 0 && sy < h {
++                    let inside = src[(sy * w + sx) as usize];
++                    if inside > 0 {
++                        out[index] = inside;
++                        continue;
++                    }
++                }
++                let mut best = i32::MAX;
++                for py in 0..h {
++                    for px in 0..w {
++                        if src[(py * w + px) as usize] >= 128 {
++                            let dx = px - sx;
++                            let dy = py - sy;
++                            best = best.min(dx * dx + dy * dy);
++                        }
++                    }
++                }
++                if best == i32::MAX {
++                    continue;
++                }
++                let d = (best as f32).sqrt();
++                let alpha = if d <= full { 255.0 } else if d >= zero {
++                    0.0
++                } else {
++                    255.0 * (zero - d)
++                };
++                out[index] = alpha.round().clamp(0.0, 255.0) as u8;
++            }
++        }
++        out
++    }
++
++    #[test]
++    fn distance_transform_matches_reference_for_multiple_masks_and_radii() {
++        for (w, h) in [(1, 1), (5, 4), (13, 9)] {
++            let src: Vec<u8> = (0..(w * h))
++                .map(|i| ((i * 73 + i / 3 * 29) % 256) as u8)
++                .collect();
++            for radius in 0..=8 {
++                let (actual, ox, oy) = dilate(&src, w, h, radius);
++                assert_eq!((ox, oy), (-radius, -radius));
++                assert_eq!(actual, reference(&src, w, h, radius));
++            }
++        }
++    }
 +}
 +
 +fn paint_solid_at(
