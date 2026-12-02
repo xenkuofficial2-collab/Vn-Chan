@@ -19,6 +19,7 @@ on:
       - "android/**"
       - "core/**"
       - "render/**"
+      - "tests/**"
       - "tools/android/**"
   pull_request:
     paths:
