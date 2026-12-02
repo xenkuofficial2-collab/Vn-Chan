@@ -37,13 +37,13 @@ if [[ "$CARGO_TARGET_CACHE" != "$WORK/target" ]]; then
 fi
 
 # Apply the Android-specific upstream fixes maintained in this fork.
-if ! git -C "$WORK" apply --check "$ROOT/tools/android/yuris-kernel-android.patch"; then
+if ! git -C "$WORK" apply --unidiff-zero --check "$ROOT/tools/android/yuris-kernel-android.patch"; then
   echo "error: tools/android/yuris-kernel-android.patch does not apply to $PIN" >&2
   echo "       regenerate it from a diff of a real upstream checkout; hunk" >&2
   echo "       counts or context lines edited by hand will not apply." >&2
   exit 1
 fi
-git -C "$WORK" apply "$ROOT/tools/android/yuris-kernel-android.patch"
+git -C "$WORK" apply --unidiff-zero "$ROOT/tools/android/yuris-kernel-android.patch"
 
 # Upstream builds look for FFmpeg relative to their own checkout. CI builds
 # FFmpeg once in Nyanroid, so point upstream at that exact, already-built tree.
