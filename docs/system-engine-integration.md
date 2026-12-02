@@ -43,6 +43,13 @@ The repository owner's permission to modify Vn-Chan does not grant additional co
 
 Preserve each upstream copyright and license notice. Audit subprojects and vendored dependencies individually; do not assume the top-level license covers every dependency.
 
+## Current repository groundwork
+
+- Added `nyan::system::classifyFiles()` in `core/include/nyan/system/probe.hpp` and `core/src/system/probe.cpp` to classify System 1–3, 3.5–3.9, and 4.x folders from top-level markers.
+- Added synthetic marker tests to `tests/core_tests.cpp` and registered the source in `core/CMakeLists.txt`.
+- This probe is deliberately not connected to `detectEngine()` or the library UI yet. It must not make a game appear playable until a matching runtime adapter exists.
+- No AliceHub GPL-2.0 engine code has been copied or linked into Vn-Chan.
+
 ## Remaining implementation
 
 1. Resolve the licensing route.
