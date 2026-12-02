@@ -1,62 +1,27 @@
 diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
-index e83f0a5..142d380 100644
+index 0000000..1111111 100644
 --- a/crates/yu-font/src/render.rs
 +++ b/crates/yu-font/src/render.rs
-@@ -514,39 +514,71 @@ fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
-     let full = (r as f32 - 0.5).max(0.0);
-     let zero = r as f32 + 0.5;
-     let search = r + 1;
-+
-+    // Outline widths are validated to 1..=16. Cache the nearest-first
-+    // neighbourhoods once per process: rebuilding and sorting this tiny
-+    // vector for every newly encountered glyph was avoidable per-glyph work.
-+    let local_offsets;
-+    let offsets: &[(i32, i32, i32)] = if r <= 16 {
-+        static OFFSETS: std::sync::OnceLock<Vec<Vec<(i32, i32, i32)>>> =
-+            std::sync::OnceLock::new();
-+        let all = OFFSETS.get_or_init(|| {
-+            (0..=16)
-+                .map(|radius| {
-+                    let search = radius + 1;
-+                    let mut values = Vec::with_capacity(
-+                        ((search * 2 + 1) * (search * 2 + 1)) as usize,
-+                    );
-+                    for dy in -search..=search {
-+                        for dx in -search..=search {
-+                            values.push((dx, dy, dx * dx + dy * dy));
-+                        }
-+                    }
-+                    values.sort_unstable_by_key(|&(_, _, d2)| d2);
-+                    values
-+                })
-+                .collect()
-+        });
-+        &all[r as usize]
-+    } else {
-+        let mut values = Vec::with_capacity(((search * 2 + 1) * (search * 2 + 1)) as usize);
-+        for dy in -search..=search {
-+            for dx in -search..=search {
-+                values.push((dx, dy, dx * dx + dy * dy));
-+            }
-+        }
-+        values.sort_unstable_by_key(|&(_, _, d2)| d2);
-+        local_offsets = values;
-+        &local_offsets
-+    };
-+
-     for y in 0..dh {
-         for x in 0..dw {
-             let sx = x - r;
-             let sy = y - r;
-+            let out_idx = (y * dw + x) as usize;
-             if sx >= 0 && sx < w && sy >= 0 && sy < h {
-                 let inside = src[(sy * w + sx) as usize];
-                 if inside > 0 {
+@@ -509,55 +509,149 @@
+-fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
+-    let r = radius.max(0);
+-    let dw = w + r * 2;
+-    let dh = h + r * 2;
+-    let mut out = vec![0u8; (dw * dh) as usize];
+-    let full = (r as f32 - 0.5).max(0.0);
+-    let zero = r as f32 + 0.5;
+-    let search = r + 1;
+-    for y in 0..dh {
+-        for x in 0..dw {
+-            let sx = x - r;
+-            let sy = y - r;
+-            if sx >= 0 && sx < w && sy >= 0 && sy < h {
+-                let inside = src[(sy * w + sx) as usize];
+-                if inside > 0 {
 -                    out[(y * dw + x) as usize] = inside;
-+                    out[out_idx] = inside;
-                     continue;
-                 }
-             }
+-                    continue;
+-                }
+-            }
 -            let mut best = i32::MAX;
 -            'search: for dy in -search..=search {
 -                for dx in -search..=search {
@@ -74,35 +39,175 @@ index e83f0a5..142d380 100644
 -                            break 'search;
 -                        }
 -                    }
-+            let mut best = None;
-+            for &(dx, dy, d2) in &offsets {
-+                let px = sx + dx;
-+                let py = sy + dy;
-+                if px < 0 || px >= w || py < 0 || py >= h {
-+                    continue;
-+                }
-+                if src[(py * w + px) as usize] >= 128 {
-+                    best = Some(d2);
-+                    break;
-                 }
-             }
--            if best == i32::MAX {
-+            let Some(best) = best else {
-                 continue;
+-                }
 -            }
-+            };
-             let d = (best as f32).sqrt();
-             let a = if d <= full {
-                 255.0
-@@ -555,7 +587,7 @@ fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
-             } else {
-                 255.0 * (zero - d)
-             };
+-            if best == i32::MAX {
+-                continue;
+-            }
+-            let d = (best as f32).sqrt();
+-            let a = if d <= full {
+-                255.0
+-            } else if d >= zero {
+-                0.0
+-            } else {
+-                255.0 * (zero - d)
+-            };
 -            out[(y * dw + x) as usize] = a.round().clamp(0.0, 255.0) as u8;
+-        }
+-    }
+-    (out, -r, -r)
+-}
+-
++// Exact squared Euclidean distance transform (Felzenszwalb/Huttenlocher).
++const DIST_INF: i32 = i32::MAX / 4;
++
++fn distance_transform_1d(f: &[i32], d: &mut [i32], v: &mut [usize], z: &mut [f64]) {
++    let mut k = 0usize;
++    let mut has_site = false;
++    for q in 0..f.len() {
++        if f[q] >= DIST_INF { continue; }
++        if !has_site {
++            v[0] = q;
++            z[0] = f64::NEG_INFINITY;
++            z[1] = f64::INFINITY;
++            has_site = true;
++            continue;
++        }
++        let mut intersection;
++        loop {
++            let p = v[k];
++            let qf = q as f64;
++            let pf = p as f64;
++            intersection = ((f[q] as f64 + qf * qf) - (f[p] as f64 + pf * pf))
++                / (2.0 * (qf - pf));
++            if intersection <= z[k] && k > 0 { k -= 1; } else { break; }
++        }
++        k += 1;
++        v[k] = q;
++        z[k] = intersection;
++        z[k + 1] = f64::INFINITY;
++    }
++    if !has_site { d.fill(DIST_INF); return; }
++    k = 0;
++    for q in 0..f.len() {
++        while z[k + 1] < q as f64 { k += 1; }
++        let delta = q as i64 - v[k] as i64;
++        d[q] = (delta * delta + i64::from(f[v[k]])).min(i64::from(DIST_INF)) as i32;
++    }
++}
++
++/// Dilate a coverage mask by radius px with a round kernel and a 1 px AA
++/// band. Returns (coverage, origin_x, origin_y) where the origin is
++/// (-radius, -radius) relative to the source.
++fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
++    let r = radius.max(0);
++    let dw = w + r * 2;
++    let dh = h + r * 2;
++    let mut out = vec![0u8; (dw * dh) as usize];
++    // Any nearest site farther than r + 0.5 yields zero coverage; this padded domain is sufficient.
++    let size = (dw * dh) as usize;
++    let mut features = vec![DIST_INF; size];
++    for y in 0..h {
++        for x in 0..w {
++            if src[(y * w + x) as usize] >= 128 {
++                features[((y + r) * dw + x + r) as usize] = 0;
++            }
++        }
++    }
++    let mut horizontal = vec![DIST_INF; size];
++    let max_dim = dw.max(dh) as usize;
++    let mut sites = vec![0usize; max_dim];
++    let mut boundaries = vec![0.0f64; max_dim + 1];
++    for y in 0..dh as usize {
++        let row = y * dw as usize;
++        distance_transform_1d(
++            &features[row..row + dw as usize],
++            &mut horizontal[row..row + dw as usize],
++            &mut sites[..dw as usize],
++            &mut boundaries[..=dw as usize],
++        );
++    }
++    let mut column = vec![DIST_INF; dh as usize];
++    let mut transformed = vec![DIST_INF; dh as usize];
++    let full = (r as f32 - 0.5).max(0.0);
++    let zero = r as f32 + 0.5;
++    for x in 0..dw as usize {
++        for y in 0..dh as usize { column[y] = horizontal[y * dw as usize + x]; }
++        distance_transform_1d(
++            &column, &mut transformed,
++            &mut sites[..dh as usize], &mut boundaries[..=dh as usize],
++        );
++        for y in 0..dh as usize {
++            let sx = x as i32 - r;
++            let sy = y as i32 - r;
++            let out_idx = y * dw as usize + x;
++            if sx >= 0 && sx < w && sy >= 0 && sy < h {
++                let inside = src[(sy * w + sx) as usize];
++                if inside > 0 { out[out_idx] = inside; continue; }
++            }
++            let best = transformed[y];
++            if best >= DIST_INF { continue; }
++            let d = (best as f32).sqrt();
++            let a = if d <= full { 255.0 } else if d >= zero { 0.0 } else { 255.0 * (zero - d) };
 +            out[out_idx] = a.round().clamp(0.0, 255.0) as u8;
-         }
-     }
-     (out, -r, -r)
++        }
++    }
++    (out, -r, -r)
++}
++
++#[cfg(test)]
++mod dilation_edt_tests {
++    use super::{dilate, DIST_INF};
++    fn reference(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
++        let r = radius.max(0);
++        let dw = w + r * 2;
++        let dh = h + r * 2;
++        let mut out = vec![0u8; (dw * dh) as usize];
++        let full = (r as f32 - 0.5).max(0.0);
++        let zero = r as f32 + 0.5;
++        let search = r + 1;
++        for y in 0..dh {
++            for x in 0..dw {
++                let sx = x - r; let sy = y - r;
++                let idx = (y * dw + x) as usize;
++                if sx >= 0 && sx < w && sy >= 0 && sy < h {
++                    let inside = src[(sy * w + sx) as usize];
++                    if inside > 0 { out[idx] = inside; continue; }
++                }
++                let mut best = DIST_INF;
++                for dy in -search..=search {
++                    for dx in -search..=search {
++                        let px = sx + dx; let py = sy + dy;
++                        if px < 0 || px >= w || py < 0 || py >= h { continue; }
++                        if src[(py * w + px) as usize] >= 128 { best = best.min(dx * dx + dy * dy); }
++                    }
++                }
++                if best >= DIST_INF { continue; }
++                let distance = (best as f32).sqrt();
++                let alpha = if distance <= full { 255.0 } else if distance >= zero { 0.0 } else { 255.0 * (zero - distance) };
++                out[idx] = alpha.round().clamp(0.0, 255.0) as u8;
++            }
++        }
++        (out, -r, -r)
++    }
++    #[test]
++    fn exact_distance_transform_matches_reference() {
++        for (w, h) in [(1, 1), (3, 2), (7, 5), (12, 9)] {
++            for pattern in 0..4 {
++                let src: Vec<u8> = (0..(w * h)).map(|i| match pattern {
++                    0 => 0,
++                    1 => if i == (w * h) / 2 { 255 } else { 0 },
++                    2 => ((i * 73 + 19) % 256) as u8,
++                    _ => if i % 3 == 0 { 128 } else { 1 },
++                }).collect();
++                for radius in 0..=5 {
++                    assert_eq!(dilate(&src, w, h, radius), reference(&src, w, h, radius),
++                        "w={w}, h={h}, pattern={pattern}, radius={radius}");
++                }
++            }
++        }
++    }
++}
 diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 index 919ac97..5509b47 100644
 --- a/crates/yu-rt/src/text.rs
