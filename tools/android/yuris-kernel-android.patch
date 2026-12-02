@@ -1,7 +1,7 @@
 diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 --- a/crates/yu-rt/src/text.rs
 +++ b/crates/yu-rt/src/text.rs
-@@ -722,0 +722,39 @@
+@@ -729,0 +729,39 @@
 +        // English/ASCII runs should wrap as words when the complete word fits
 +        // on a line. The original per-glyph test could leave one or two letters
 +        // stranded at the end of a line (for example, `classr` / `oom`).
