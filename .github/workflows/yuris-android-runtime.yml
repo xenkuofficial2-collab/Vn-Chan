@@ -59,8 +59,9 @@ jobs:
           git clone --filter=blob:none --no-checkout \
             https://github.com/NotFaceGUI/yuris-kernel.git "$upstream"
           git -C "$upstream" checkout --detach "$pin"
-          git -C "$upstream" apply --check "$GITHUB_WORKSPACE/tools/android/yuris-kernel-android.patch"
-          git -C "$upstream" apply "$GITHUB_WORKSPACE/tools/android/yuris-kernel-android.patch"
+          # This maintained patch intentionally has zero context; the upstream commit is pinned above.
+          git -C "$upstream" apply --unidiff-zero --check "$GITHUB_WORKSPACE/tools/android/yuris-kernel-android.patch"
+          git -C "$upstream" apply --unidiff-zero "$GITHUB_WORKSPACE/tools/android/yuris-kernel-android.patch"
           git -C "$upstream" --no-pager diff --stat
 
   build-android-runtime:
