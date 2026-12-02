@@ -1277,10 +1277,18 @@ diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
 +            o.color,
 +        );
 +    }
-+    paint_gradient_at(
-+        &mut rgba, width, height, &base.coverage, base_w, base_h,
-+        base_left - x0, base_top - y0, style, y0, gradient_range,
-+    );
++    if matches!(style.gradation, Gradation::None) {
++        // The common solid-colour case needs no per-pixel gradient math.
++        paint_solid_at(
++            &mut rgba, width, height, &base.coverage, base_w, base_h,
++            base_left - x0, base_top - y0, style.color,
++        );
++    } else {
++        paint_gradient_at(
++            &mut rgba, width, height, &base.coverage, base_w, base_h,
++            base_left - x0, base_top - y0, style, y0, gradient_range,
++        );
++    }
 +
 +    let mut image = GlyphImage {
 +        width,
