@@ -150,7 +150,19 @@ bool FontAtlas::reserve(int w, int h, int& x, int& y) {
     penX_ += w + 1;
     rowHeight_ = std::max(rowHeight_, h);
     dirty_ = true;
-    if (!fullDirty_) dirtyRects_.push_back({x, y, w, h});
+    if (!fullDirty_) {
+        // Atlas allocation is row-packed. Coalesce glyphs on the current row
+        // into one upload rectangle instead of issuing one GL call per glyph.
+        if (!dirtyRects_.empty() && dirtyRects_.back().y == y) {
+            DirtyRect& last = dirtyRects_.back();
+            const int right = std::max(last.x + last.w, x + w);
+            const int bottom = std::max(last.y + last.h, y + h);
+            last.w = right - last.x;
+            last.h = bottom - last.y;
+        } else {
+            dirtyRects_.push_back({x, y, w, h});
+        }
+    }
     return true;
 }
 
