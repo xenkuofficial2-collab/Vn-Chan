@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "nyan/common/engine.hpp"
+#include "nyan/system/probe.hpp"
 #include "nyan/common/sjis.hpp"
 #include "nyan/cs2/anm.hpp"
 #include "nyan/cs2/blowfish.hpp"
@@ -2095,6 +2096,21 @@ void testFesWaitTiming() {
     CHECK_EQ(vars.get(9), 0);
 }
 
+
+void testAliceSoftSystemProbe() {
+    using nyan::system::Family;
+    using nyan::system::classifyFiles;
+
+    CHECK_EQ(classifyFiles({"System40.ini", "game.ain"}), std::optional{Family::System4});
+    CHECK_EQ(classifyFiles({"System39.ini", "RANCE.SA.ALD"}), std::optional{Family::System35To39});
+    CHECK_EQ(classifyFiles({"ADISK.DAT", "ACG0.DAT"}), std::optional{Family::System1To3});
+    CHECK_EQ(classifyFiles({"System39.ain"}), std::optional{Family::System35To39});
+    CHECK_EQ(classifyFiles({"game.chs", "CHS.TBL"}), std::optional{Family::System4});
+    CHECK_EQ(classifyFiles({"System40.ini", "ADISK.DAT", "ACG.DAT"}), std::optional{Family::System4});
+    CHECK_EQ(classifyFiles({"readme.txt", "script.int"}).has_value(), false);
+    CHECK_EQ(classifyFiles({"ADISK.DAT"}).has_value(), false);
+}
+
 void testEngineDetection() {
     using nyan::Engine;
     CHECK_EQ(nyan::detectEngine(ListedFolder({"grisaia.exe", "scene.int", "image.int"})),
@@ -2159,6 +2175,7 @@ int main() {
     testFesTables();
     testSjis();
     testEngineDetection();
+    testAliceSoftSystemProbe();
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
         return 1;
