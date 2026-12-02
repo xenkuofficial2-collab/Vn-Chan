@@ -1,5 +1,4 @@
 diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
-index 0000000..1111111 100644
 --- a/crates/yu-font/src/render.rs
 +++ b/crates/yu-font/src/render.rs
 @@ -509,55 +509,149 @@
@@ -208,7 +207,6 @@ index 0000000..1111111 100644
 +    }
 +}
 diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
-index 919ac97..5509b47 100644
 --- a/crates/yu-rt/src/text.rs
 +++ b/crates/yu-rt/src/text.rs
 @@ -728,11 +728,11 @@ impl TextState {
