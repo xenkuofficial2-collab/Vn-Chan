@@ -1540,10 +1540,19 @@ diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
 +            if dx < 0 || dx >= dst_w as i32 { continue; }
 +            let a = cov[(sy * src_w + sx) as usize];
 +            if a == 0 { continue; }
-+            let src = Rgba::new(color.r, color.g, color.b, a);
 +            let di = ((dy as u32 * dst_w + dx as u32) * 4) as usize;
-+            let dst = Rgba::new(rgba[di], rgba[di + 1], rgba[di + 2], rgba[di + 3]);
-+            rgba[di..di + 4].copy_from_slice(&src.over(dst).to_array());
++            if a == 255 {
++                // Opaque coverage is a direct store; avoid loading and
++                // compositing the destination for the solid interior.
++                rgba[di] = color.r;
++                rgba[di + 1] = color.g;
++                rgba[di + 2] = color.b;
++                rgba[di + 3] = 255;
++            } else {
++                let src = Rgba::new(color.r, color.g, color.b, a);
++                let dst = Rgba::new(rgba[di], rgba[di + 1], rgba[di + 2], rgba[di + 3]);
++                rgba[di..di + 4].copy_from_slice(&src.over(dst).to_array());
++            }
 +        }
 +    }
 +}
