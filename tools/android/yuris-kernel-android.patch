@@ -1,145 +1,61 @@
-diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
-index e83f0a5..142d380 100644
---- a/crates/yu-font/src/render.rs
-+++ b/crates/yu-font/src/render.rs
-@@ -514,39 +514,71 @@ fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
-     let full = (r as f32 - 0.5).max(0.0);
-     let zero = r as f32 + 0.5;
-     let search = r + 1;
-+
-+    // Outline widths are validated to 1..=16. Cache the nearest-first
-+    // neighbourhoods once per process: rebuilding and sorting this tiny
-+    // vector for every newly encountered glyph was avoidable per-glyph work.
-+    let local_offsets;
-+    let offsets: &[(i32, i32, i32)] = if r <= 16 {
-+        static OFFSETS: std::sync::OnceLock<Vec<Vec<(i32, i32, i32)>>> =
-+            std::sync::OnceLock::new();
-+        let all = OFFSETS.get_or_init(|| {
-+            (0..=16)
-+                .map(|radius| {
-+                    let search = radius + 1;
-+                    let mut values = Vec::with_capacity(
-+                        ((search * 2 + 1) * (search * 2 + 1)) as usize,
-+                    );
-+                    for dy in -search..=search {
-+                        for dx in -search..=search {
-+                            values.push((dx, dy, dx * dx + dy * dy));
-+                        }
-+                    }
-+                    values.sort_unstable_by_key(|&(_, _, d2)| d2);
-+                    values
-+                })
-+                .collect()
-+        });
-+        &all[r as usize]
-+    } else {
-+        let mut values = Vec::with_capacity(((search * 2 + 1) * (search * 2 + 1)) as usize);
-+        for dy in -search..=search {
-+            for dx in -search..=search {
-+                values.push((dx, dy, dx * dx + dy * dy));
-+            }
-+        }
-+        values.sort_unstable_by_key(|&(_, _, d2)| d2);
-+        local_offsets = values;
-+        &local_offsets
-+    };
-+
-     for y in 0..dh {
-         for x in 0..dw {
-             let sx = x - r;
-             let sy = y - r;
-+            let out_idx = (y * dw + x) as usize;
-             if sx >= 0 && sx < w && sy >= 0 && sy < h {
-                 let inside = src[(sy * w + sx) as usize];
-                 if inside > 0 {
--                    out[(y * dw + x) as usize] = inside;
-+                    out[out_idx] = inside;
-                     continue;
-                 }
-             }
--            let mut best = i32::MAX;
--            'search: for dy in -search..=search {
--                for dx in -search..=search {
--                    let px = sx + dx;
--                    let py = sy + dy;
--                    if px < 0 || px >= w || py < 0 || py >= h {
--                        continue;
--                    }
--                    if src[(py * w + px) as usize] >= 128 {
--                        let d2 = dx * dx + dy * dy;
--                        if d2 < best {
--                            best = d2;
--                        }
--                        if best == 0 {
--                            break 'search;
--                        }
--                    }
-+            let mut best = None;
-+            for &(dx, dy, d2) in offsets {
-+                let px = sx + dx;
-+                let py = sy + dy;
-+                if px < 0 || px >= w || py < 0 || py >= h {
-+                    continue;
-+                }
-+                if src[(py * w + px) as usize] >= 128 {
-+                    best = Some(d2);
-+                    break;
-                 }
-             }
--            if best == i32::MAX {
-+            let Some(best) = best else {
-                 continue;
--            }
-+            };
-             let d = (best as f32).sqrt();
-             let a = if d <= full {
-                 255.0
-@@ -555,7 +587,7 @@ fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
-             } else {
-                 255.0 * (zero - d)
-             };
--            out[(y * dw + x) as usize] = a.round().clamp(0.0, 255.0) as u8;
-+            out[out_idx] = a.round().clamp(0.0, 255.0) as u8;
-         }
-     }
-     (out, -r, -r)
 diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
-index 919ac97..5509b47 100644
 --- a/crates/yu-rt/src/text.rs
 +++ b/crates/yu-rt/src/text.rs
-@@ -728,11 +728,11 @@ impl TextState {
-         }
-         // 0.495 FUN_00404c60 的折行边界读取完整 SX；半角只在画完后走 SX/2。
-         // UTF-8 定制文本保留其独立的字符度量路径。
--        let w = if self.codec == yu_format::Codec::Utf8 {
--            Self::advance(&cur, self.flags[idx] == flag::FULL).max(0)
--        } else {
--            i64::from(cur.width)
--        };
-+        // 0x404c60: measure the wrap test with the same cell advance that
-+        // draw_span consumes. Measuring half-width characters at the full SX
-+        // cell made CP932 titles wrap early and split Latin words, because
-+        // drawing advanced them by SX/2 while the test reserved SX.
-+        let w = Self::advance(&cur, self.flags[idx] == flag::FULL).max(0);
-         if self.cursor_x + 2 + w >= win_w {
-             return self.wrap_line(idx);
-         }
-@@ -1177,7 +1177,7 @@ mod tests {
-     }
- 
-     #[test]
--    fn legacy_half_width_advances_half_but_wraps_at_full_sx() {
-+    fn half_width_cells_wrap_at_half_advance() {
-         let mut t = with_window(44, 600);
-         t.font.sx = 16;
-         t.font.sy = 16;
-@@ -1191,8 +1191,7 @@ mod tests {
-                 _ => None,
-             })
-             .collect();
--        // 0x404c60:第三字 x=16,16+2+2*SX=50 >= W，走只剩一格分支。
--        assert_eq!(positions, [(0, 0), (8, 0), (0, 16)]);
-+        assert_eq!(positions, [(0, 0), (8, 0), (16, 0)]);
-     }
- 
-     #[test]
+@@ -729,0 +729,39 @@
++        // English/ASCII runs should wrap as words when the complete word fits
++        // on a line. The original per-glyph test could leave one or two letters
++        // stranded at the end of a line (for example, `classr` / `oom`).
++        if self.flags[idx] == flag::HALF {
++            let current = self.bytes.get(self.reveal_bytes).copied().unwrap_or(0);
++            let is_word = |b: u8| b.is_ascii_alphanumeric() || b == 0x27 || b == b'-';
++            if is_word(current) {
++                let mut start_idx = idx;
++                let mut start_byte = self.reveal_bytes;
++                let mut prefix_width = 0i64;
++                while start_idx > 0 && start_byte > 0 && self.flags[start_idx - 1] == flag::HALF {
++                    let previous = self.bytes[start_byte - 1];
++                    if !is_word(previous) { break; }
++                    start_idx -= 1;
++                    start_byte -= 1;
++                    prefix_width += Self::advance(&self.cell(start_idx), false).max(0);
++                }
++                let mut end_idx = idx;
++                let mut end_byte = self.reveal_bytes;
++                let mut suffix_width = 0i64;
++                while end_idx < self.flags.len() && self.flags[end_idx] == flag::HALF {
++                    let next = self.bytes.get(end_byte).copied().unwrap_or(0);
++                    if !is_word(next) { break; }
++                    suffix_width += Self::advance(&self.cell(end_idx), false).max(0);
++                    end_idx += 1;
++                    end_byte += 1;
++                }
++                let word_width = prefix_width + suffix_width;
++                let word_start_x = self.cursor_x - prefix_width;
++                if word_width < win_w.saturating_sub(2) {
++                    if start_idx == idx && word_start_x > 0 && word_start_x + 2 + word_width >= win_w {
++                        return self.wrap_line(idx);
++                    }
++                    // The word fits as a whole: bypass the legacy per-glyph
++                    // boundary check for every character in this word.
++                    return false;
++                }
++            }
++        }
+@@ -1179,0 +1179,17 @@
++    #[test]
++    fn ascii_words_wrap_before_the_word_instead_of_splitting_it() {
++        let mut t = with_window(70, 600);
++        t.font.sx = 16;
++        t.font.sy = 16;
++        t.append_text(b"one world");
++        t.advance_reveal(0, false, false);
++        let positions: Vec<_> = t.steps.iter().filter_map(|step| match step {
++            TextStep::Glyph(glyph) => Some((glyph.x, glyph.y)),
++            _ => None,
++        }).collect();
++        assert_eq!(positions, [
++            (0, 0), (8, 0), (16, 0), (24, 0),
++            (0, 16), (8, 16), (16, 16), (24, 16), (32, 16),
++        ]);
++    }
++
