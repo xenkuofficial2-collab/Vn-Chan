@@ -59,3 +59,217 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 +        ]);
 +    }
 +
+diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
+--- a/crates/yu-font/src/render.rs
++++ b/crates/yu-font/src/render.rs
+@@ -19,1 +19,1 @@
+-use std::sync::Arc;
++use std::sync::{Arc, OnceLock};
+@@ -510,55 +510,85 @@
+-fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
+-    let r = radius.max(0);
+-    let dw = w + r * 2;
+-    let dh = h + r * 2;
+-    let mut out = vec![0u8; (dw * dh) as usize];
+-    let full = (r as f32 - 0.5).max(0.0);
+-    let zero = r as f32 + 0.5;
+-    let search = r + 1;
+-    for y in 0..dh {
+-        for x in 0..dw {
+-            let sx = x - r;
+-            let sy = y - r;
+-            if sx >= 0 && sx < w && sy >= 0 && sy < h {
+-                let inside = src[(sy * w + sx) as usize];
+-                if inside > 0 {
+-                    out[(y * dw + x) as usize] = inside;
+-                    continue;
+-                }
+-            }
+-            let mut best = i32::MAX;
+-            'search: for dy in -search..=search {
+-                for dx in -search..=search {
+-                    let px = sx + dx;
+-                    let py = sy + dy;
+-                    if px < 0 || px >= w || py < 0 || py >= h {
+-                        continue;
+-                    }
+-                    if src[(py * w + px) as usize] >= 128 {
+-                        let d2 = dx * dx + dy * dy;
+-                        if d2 < best {
+-                            best = d2;
+-                        }
+-                        if best == 0 {
+-                            break 'search;
+-                        }
+-                    }
+-                }
+-            }
+-            if best == i32::MAX {
+-                continue;
+-            }
+-            let d = (best as f32).sqrt();
+-            let a = if d <= full {
+-                255.0
+-            } else if d >= zero {
+-                0.0
+-            } else {
+-                255.0 * (zero - d)
+-            };
+-            out[(y * dw + x) as usize] = a.round().clamp(0.0, 255.0) as u8;
+-        }
+-    }
+-    (out, -r, -r)
+-}
+-
++#[derive(Clone, Copy)]
++struct DilationOffset {
++    dx: i32,
++    dy: i32,
++    distance_sq: i32,
++    alpha: u8,
++}
++
++/// Build the exact circular-kernel search order once. Nearest offsets come first,
++/// so dilation can stop at the first covered source pixel instead of scanning the
++/// complete square neighbourhood for every destination pixel.
++fn build_dilation_offsets(radius: i32) -> Vec<DilationOffset> {
++    let r = radius.max(0);
++    let search = r + 1;
++    let full = (r as f32 - 0.5).max(0.0);
++    let zero = r as f32 + 0.5;
++    let mut offsets = Vec::with_capacity(((search * 2 + 1) * (search * 2 + 1)) as usize);
++    for dy in -search..=search {
++        for dx in -search..=search {
++            let distance_sq = dx * dx + dy * dy;
++            let distance = (distance_sq as f32).sqrt();
++            let alpha = if distance <= full {
++                255.0
++            } else if distance >= zero {
++                0.0
++            } else {
++                255.0 * (zero - distance)
++            };
++            let alpha = alpha.round().clamp(0.0, 255.0) as u8;
++            if alpha != 0 {
++                offsets.push(DilationOffset { dx, dy, distance_sq, alpha });
++            }
++        }
++    }
++    offsets.sort_unstable_by_key(|offset| offset.distance_sq);
++    offsets
++}
++
++/// Widths used by the reference renderer are constrained to 1..=16.
++fn cached_dilation_offsets(radius: usize) -> &'static [DilationOffset] {
++    static OFFSETS: OnceLock<[Vec<DilationOffset>; 17]> = OnceLock::new();
++    &OFFSETS.get_or_init(|| std::array::from_fn(|r| build_dilation_offsets(r as i32)))[radius]
++}
++
++fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
++    let r = radius.max(0);
++    let dw = w + r * 2;
++    let dh = h + r * 2;
++    let mut out = vec![0u8; (dw * dh) as usize];
++    let dynamic_offsets;
++    let offsets = if r <= 16 {
++        cached_dilation_offsets(r as usize)
++    } else {
++        dynamic_offsets = build_dilation_offsets(r);
++        &dynamic_offsets
++    };
++    for y in 0..dh {
++        for x in 0..dw {
++            let sx = x - r;
++            let sy = y - r;
++            let dst = (y * dw + x) as usize;
++            if sx >= 0 && sx < w && sy >= 0 && sy < h {
++                let inside = src[(sy * w + sx) as usize];
++                if inside > 0 {
++                    out[dst] = inside;
++                    continue;
++                }
++            }
++            // The offsets are sorted by squared distance. The first hit is
++            // therefore the same nearest covered pixel the old exhaustive
++            // search selected; equal-distance ties produce identical alpha.
++            for offset in offsets {
++                let px = sx + offset.dx;
++                let py = sy + offset.dy;
++                if px >= 0 && px < w && py >= 0 && py < h
++                    && src[(py * w + px) as usize] >= 128
++                {
++                    out[dst] = offset.alpha;
++                    break;
++                }
++            }
++        }
++    }
++    (out, -r, -r)
++}
+@@ -793,0 +794,66 @@
++#[cfg(test)]
++mod dilation_optimization_tests {
++    use super::*;
++
++    fn reference_dilate(src: &[u8], w: i32, h: i32, radius: i32) -> Vec<u8> {
++        let r = radius.max(0);
++        let dw = w + r * 2;
++        let dh = h + r * 2;
++        let mut out = vec![0u8; (dw * dh) as usize];
++        let full = (r as f32 - 0.5).max(0.0);
++        let zero = r as f32 + 0.5;
++        let search = r + 1;
++        for y in 0..dh {
++            for x in 0..dw {
++                let sx = x - r;
++                let sy = y - r;
++                if sx >= 0 && sx < w && sy >= 0 && sy < h {
++                    let inside = src[(sy * w + sx) as usize];
++                    if inside > 0 {
++                        out[(y * dw + x) as usize] = inside;
++                        continue;
++                    }
++                }
++                let mut best = i32::MAX;
++                for dy in -search..=search {
++                    for dx in -search..=search {
++                        let px = sx + dx;
++                        let py = sy + dy;
++                        if px < 0 || px >= w || py < 0 || py >= h { continue; }
++                        if src[(py * w + px) as usize] >= 128 {
++                            best = best.min(dx * dx + dy * dy);
++                        }
++                    }
++                }
++                if best == i32::MAX { continue; }
++                let d = (best as f32).sqrt();
++                let a = if d <= full { 255.0 } else if d >= zero { 0.0 } else { 255.0 * (zero - d) };
++                out[(y * dw + x) as usize] = a.round().clamp(0.0, 255.0) as u8;
++            }
++        }
++        out
++    }
++
++    #[test]
++    fn nearest_first_dilation_is_byte_identical_to_exhaustive_reference() {
++        for &(w, h) in &[(1, 1), (5, 7), (17, 11), (31, 23)] {
++            for seed in 0..12u32 {
++                let src: Vec<u8> = (0..(w * h) as u32).map(|i| {
++                    match (i.wrapping_mul(37).wrapping_add(seed.wrapping_mul(19)) % 11) {
++                        0 => 255,
++                        1 => 128,
++                        2 => 127,
++                        3 => 64,
++                        _ => 0,
++                    }
++                }).collect();
++                for radius in 0..=16 {
++                    let actual = dilate(&src, w, h, radius).0;
++                    let expected = reference_dilate(&src, w, h, radius);
++                    assert_eq!(actual, expected, "size={w}x{h}, seed={seed}, radius={radius}");
++                }
++            }
++        }
++    }
++}
++
