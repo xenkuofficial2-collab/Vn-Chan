@@ -1,42 +1,32 @@
 diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 --- a/crates/yu-rt/src/text.rs
 +++ b/crates/yu-rt/src/text.rs
-@@ -729,0 +729,39 @@
-+        // English/ASCII runs should wrap as words when the complete word fits
-+        // on a line. The original per-glyph test could leave one or two letters
-+        // stranded at the end of a line (for example, `classr` / `oom`).
+@@ -729,0 +729,29 @@
++        // Check a word once, at its first character. Scanning backward and
++        // forward for every glyph made long English runs quadratic on skip.
 +        if self.flags[idx] == flag::HALF {
 +            let current = self.bytes.get(self.reveal_bytes).copied().unwrap_or(0);
 +            let is_word = |b: u8| b.is_ascii_alphanumeric() || b == 0x27 || b == b'-';
-+            if is_word(current) {
-+                let mut start_idx = idx;
-+                let mut start_byte = self.reveal_bytes;
-+                let mut prefix_width = 0i64;
-+                while start_idx > 0 && start_byte > 0 && self.flags[start_idx - 1] == flag::HALF {
-+                    let previous = self.bytes[start_byte - 1];
-+                    if !is_word(previous) { break; }
-+                    start_idx -= 1;
-+                    start_byte -= 1;
-+                    prefix_width += Self::advance(&self.cell(start_idx), false).max(0);
-+                }
++            let starts_word = idx == 0
++                || self.flags[idx - 1] != flag::HALF
++                || !is_word(self.bytes.get(self.reveal_bytes.saturating_sub(1)).copied().unwrap_or(0));
++            if starts_word && is_word(current) {
 +                let mut end_idx = idx;
 +                let mut end_byte = self.reveal_bytes;
-+                let mut suffix_width = 0i64;
++                let mut word_width = 0i64;
 +                while end_idx < self.flags.len() && self.flags[end_idx] == flag::HALF {
 +                    let next = self.bytes.get(end_byte).copied().unwrap_or(0);
 +                    if !is_word(next) { break; }
-+                    suffix_width += Self::advance(&self.cell(end_idx), false).max(0);
++                    word_width += Self::advance(&self.cell(end_idx), false).max(0);
 +                    end_idx += 1;
 +                    end_byte += 1;
 +                }
-+                let word_width = prefix_width + suffix_width;
-+                let word_start_x = self.cursor_x - prefix_width;
 +                if word_width < win_w.saturating_sub(2) {
-+                    if start_idx == idx && word_start_x > 0 && word_start_x + 2 + word_width >= win_w {
++                    if self.cursor_x > 0 && self.cursor_x + 2 + word_width >= win_w {
 +                        return self.wrap_line(idx);
 +                    }
-+                    // The word fits as a whole: bypass the legacy per-glyph
-+                    // boundary check for every character in this word.
++                    // A word that fits the line cannot overflow on its later
++                    // glyphs, so the legacy per-character check is safe there.
 +                    return false;
 +                }
 +            }
