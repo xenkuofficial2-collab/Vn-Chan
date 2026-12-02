@@ -56,10 +56,8 @@ jobs:
           set -euo pipefail
           grep -Fq 'android:icon="@mipmap/ic_launcher"' android/app/src/main/AndroidManifest.xml
           grep -Fq 'android:roundIcon="@mipmap/ic_launcher"' android/app/src/main/AndroidManifest.xml
-          if grep -Fq 'put("font_file"' android/app/src/main/java/dev/nyanroid/YurisActivity.kt; then
-            echo "YU-RIS must not force a host-wide Android font"
-            exit 1
-          fi
+          grep -Fq 'val fallbackFont = Fonts.systemFallback()' android/app/src/main/java/dev/nyanroid/YurisActivity.kt
+          grep -Fq 'put("font_file", fallbackFont)' android/app/src/main/java/dev/nyanroid/YurisActivity.kt
 
       - name: Apply the maintained patch to the pinned upstream
         run: |
