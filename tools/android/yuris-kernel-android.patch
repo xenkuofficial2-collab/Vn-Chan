@@ -1,247 +1,61 @@
-diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
---- a/crates/yu-font/src/render.rs
-+++ b/crates/yu-font/src/render.rs
-@@ -509,55 +509,149 @@
--fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
--    let r = radius.max(0);
--    let dw = w + r * 2;
--    let dh = h + r * 2;
--    let mut out = vec![0u8; (dw * dh) as usize];
--    let full = (r as f32 - 0.5).max(0.0);
--    let zero = r as f32 + 0.5;
--    let search = r + 1;
--    for y in 0..dh {
--        for x in 0..dw {
--            let sx = x - r;
--            let sy = y - r;
--            if sx >= 0 && sx < w && sy >= 0 && sy < h {
--                let inside = src[(sy * w + sx) as usize];
--                if inside > 0 {
--                    out[(y * dw + x) as usize] = inside;
--                    continue;
--                }
--            }
--            let mut best = i32::MAX;
--            'search: for dy in -search..=search {
--                for dx in -search..=search {
--                    let px = sx + dx;
--                    let py = sy + dy;
--                    if px < 0 || px >= w || py < 0 || py >= h {
--                        continue;
--                    }
--                    if src[(py * w + px) as usize] >= 128 {
--                        let d2 = dx * dx + dy * dy;
--                        if d2 < best {
--                            best = d2;
--                        }
--                        if best == 0 {
--                            break 'search;
--                        }
--                    }
--                }
--            }
--            if best == i32::MAX {
--                continue;
--            }
--            let d = (best as f32).sqrt();
--            let a = if d <= full {
--                255.0
--            } else if d >= zero {
--                0.0
--            } else {
--                255.0 * (zero - d)
--            };
--            out[(y * dw + x) as usize] = a.round().clamp(0.0, 255.0) as u8;
--        }
--    }
--    (out, -r, -r)
--}
--
-+// Exact squared Euclidean distance transform (Felzenszwalb/Huttenlocher).
-+const DIST_INF: i32 = i32::MAX / 4;
-+
-+fn distance_transform_1d(f: &[i32], d: &mut [i32], v: &mut [usize], z: &mut [f64]) {
-+    let mut k = 0usize;
-+    let mut has_site = false;
-+    for q in 0..f.len() {
-+        if f[q] >= DIST_INF { continue; }
-+        if !has_site {
-+            v[0] = q;
-+            z[0] = f64::NEG_INFINITY;
-+            z[1] = f64::INFINITY;
-+            has_site = true;
-+            continue;
-+        }
-+        let mut intersection;
-+        loop {
-+            let p = v[k];
-+            let qf = q as f64;
-+            let pf = p as f64;
-+            intersection = ((f[q] as f64 + qf * qf) - (f[p] as f64 + pf * pf))
-+                / (2.0 * (qf - pf));
-+            if intersection <= z[k] && k > 0 { k -= 1; } else { break; }
-+        }
-+        k += 1;
-+        v[k] = q;
-+        z[k] = intersection;
-+        z[k + 1] = f64::INFINITY;
-+    }
-+    if !has_site { d.fill(DIST_INF); return; }
-+    k = 0;
-+    for q in 0..f.len() {
-+        while z[k + 1] < q as f64 { k += 1; }
-+        let delta = q as i64 - v[k] as i64;
-+        d[q] = (delta * delta + i64::from(f[v[k]])).min(i64::from(DIST_INF)) as i32;
-+    }
-+}
-+
-+/// Dilate a coverage mask by radius px with a round kernel and a 1 px AA
-+/// band. Returns (coverage, origin_x, origin_y) where the origin is
-+/// (-radius, -radius) relative to the source.
-+fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
-+    let r = radius.max(0);
-+    let dw = w + r * 2;
-+    let dh = h + r * 2;
-+    let mut out = vec![0u8; (dw * dh) as usize];
-+    let size = (dw * dh) as usize;
-+    let mut features = vec![DIST_INF; size];
-+    for y in 0..h {
-+        for x in 0..w {
-+            if src[(y * w + x) as usize] >= 128 {
-+                features[((y + r) * dw + x + r) as usize] = 0;
-+            }
-+        }
-+    }
-+    let mut horizontal = vec![DIST_INF; size];
-+    let max_dim = dw.max(dh) as usize;
-+    let mut sites = vec![0usize; max_dim];
-+    let mut boundaries = vec![0.0f64; max_dim + 1];
-+    for y in 0..dh as usize {
-+        let row = y * dw as usize;
-+        distance_transform_1d(
-+            &features[row..row + dw as usize],
-+            &mut horizontal[row..row + dw as usize],
-+            &mut sites[..dw as usize],
-+            &mut boundaries[..=dw as usize],
-+        );
-+    }
-+    let mut column = vec![DIST_INF; dh as usize];
-+    let mut transformed = vec![DIST_INF; dh as usize];
-+    let full = (r as f32 - 0.5).max(0.0);
-+    let zero = r as f32 + 0.5;
-+    for x in 0..dw as usize {
-+        for y in 0..dh as usize { column[y] = horizontal[y * dw as usize + x]; }
-+        distance_transform_1d(
-+            &column, &mut transformed,
-+            &mut sites[..dh as usize], &mut boundaries[..=dh as usize],
-+        );
-+        for y in 0..dh as usize {
-+            let sx = x as i32 - r;
-+            let sy = y as i32 - r;
-+            let out_idx = y * dw as usize + x;
-+            if sx >= 0 && sx < w && sy >= 0 && sy < h {
-+                let inside = src[(sy * w + sx) as usize];
-+                if inside > 0 { out[out_idx] = inside; continue; }
-+            }
-+            let best = transformed[y];
-+            if best >= DIST_INF { continue; }
-+            let d = (best as f32).sqrt();
-+            let a = if d <= full { 255.0 } else if d >= zero { 0.0 } else { 255.0 * (zero - d) };
-+            out[out_idx] = a.round().clamp(0.0, 255.0) as u8;
-+        }
-+    }
-+    (out, -r, -r)
-+}
-+
-+#[cfg(test)]
-+mod dilation_edt_tests {
-+    use super::{dilate, DIST_INF};
-+    fn reference(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
-+        let r = radius.max(0);
-+        let dw = w + r * 2;
-+        let dh = h + r * 2;
-+        let mut out = vec![0u8; (dw * dh) as usize];
-+        let full = (r as f32 - 0.5).max(0.0);
-+        let zero = r as f32 + 0.5;
-+        let search = r + 1;
-+        for y in 0..dh {
-+            for x in 0..dw {
-+                let sx = x - r; let sy = y - r;
-+                let idx = (y * dw + x) as usize;
-+                if sx >= 0 && sx < w && sy >= 0 && sy < h {
-+                    let inside = src[(sy * w + sx) as usize];
-+                    if inside > 0 { out[idx] = inside; continue; }
-+                }
-+                let mut best = DIST_INF;
-+                for dy in -search..=search {
-+                    for dx in -search..=search {
-+                        let px = sx + dx; let py = sy + dy;
-+                        if px < 0 || px >= w || py < 0 || py >= h { continue; }
-+                        if src[(py * w + px) as usize] >= 128 { best = best.min(dx * dx + dy * dy); }
-+                    }
-+                }
-+                if best >= DIST_INF { continue; }
-+                let distance = (best as f32).sqrt();
-+                let alpha = if distance <= full { 255.0 } else if distance >= zero { 0.0 } else { 255.0 * (zero - distance) };
-+                out[idx] = alpha.round().clamp(0.0, 255.0) as u8;
-+            }
-+        }
-+        (out, -r, -r)
-+    }
-+    #[test]
-+    fn exact_distance_transform_matches_reference() {
-+        for (w, h) in [(1, 1), (3, 2), (7, 5), (12, 9)] {
-+            for pattern in 0..4 {
-+                let src: Vec<u8> = (0..(w * h)).map(|i| match pattern {
-+                    0 => 0,
-+                    1 => if i == (w * h) / 2 { 255 } else { 0 },
-+                    2 => ((i * 73 + 19) % 256) as u8,
-+                    _ => if i % 3 == 0 { 128 } else { 1 },
-+                }).collect();
-+                for radius in 0..=5 {
-+                    assert_eq!(dilate(&src, w, h, radius), reference(&src, w, h, radius),
-+                        "w={w}, h={h}, pattern={pattern}, radius={radius}");
-+                }
-+            }
-+        }
-+    }
-+}
 diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 --- a/crates/yu-rt/src/text.rs
 +++ b/crates/yu-rt/src/text.rs
-@@ -728,11 +728,11 @@ impl TextState {
-         }
-         // 0.495 FUN_00404c60 的折行边界读取完整 SX；半角只在画完后走 SX/2。
-         // UTF-8 定制文本保留其独立的字符度量路径。
--        let w = if self.codec == yu_format::Codec::Utf8 {
--            Self::advance(&cur, self.flags[idx] == flag::FULL).max(0)
--        } else {
--            i64::from(cur.width)
--        };
-+        // 0x404c60: measure the wrap test with the same cell advance that
-+        // draw_span consumes. Measuring half-width characters at the full SX
-+        // cell made CP932 titles wrap early and split Latin words, because
-+        // drawing advanced them by SX/2 while the test reserved SX.
-+        let w = Self::advance(&cur, self.flags[idx] == flag::FULL).max(0);
-         if self.cursor_x + 2 + w >= win_w {
-             return self.wrap_line(idx);
-         }
-@@ -1177,7 +1177,7 @@ mod tests {
-     }
- 
-     #[test]
--    fn legacy_half_width_advances_half_but_wraps_at_full_sx() {
-+    fn half_width_cells_wrap_at_half_advance() {
-         let mut t = with_window(44, 600);
-         t.font.sx = 16;
-         t.font.sy = 16;
-@@ -1191,8 +1191,7 @@ mod tests {
-                 _ => None,
-             })
-             .collect();
--        // 0x404c60:第三字 x=16,16+2+2*SX=50 >= W，走只剩一格分支。
--        assert_eq!(positions, [(0, 0), (8, 0), (0, 16)]);
-+        assert_eq!(positions, [(0, 0), (8, 0), (16, 0)]);
-     }
- 
-     #[test]
+@@ -722,0 +722,39 @@
++        // English/ASCII runs should wrap as words when the complete word fits
++        // on a line. The original per-glyph test could leave one or two letters
++        // stranded at the end of a line (for example, `classr` / `oom`).
++        if self.flags[idx] == flag::HALF {
++            let current = self.bytes.get(self.reveal_bytes).copied().unwrap_or(0);
++            let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'\\'' || b == b'-';
++            if current.is_ascii_alphanumeric() {
++                let mut start_idx = idx;
++                let mut start_byte = self.reveal_bytes;
++                let mut prefix_width = 0i64;
++                while start_idx > 0 && start_byte > 0 && self.flags[start_idx - 1] == flag::HALF {
++                    let previous = self.bytes[start_byte - 1];
++                    if !is_word(previous) { break; }
++                    start_idx -= 1;
++                    start_byte -= 1;
++                    prefix_width += Self::advance(&self.cell(start_idx), false).max(0);
++                }
++                let mut end_idx = idx;
++                let mut end_byte = self.reveal_bytes;
++                let mut suffix_width = 0i64;
++                while end_idx < self.flags.len() && self.flags[end_idx] == flag::HALF {
++                    let next = self.bytes.get(end_byte).copied().unwrap_or(0);
++                    if !is_word(next) { break; }
++                    suffix_width += Self::advance(&self.cell(end_idx), false).max(0);
++                    end_idx += 1;
++                    end_byte += 1;
++                }
++                let word_width = prefix_width + suffix_width;
++                let word_start_x = self.cursor_x - prefix_width;
++                if word_width < win_w.saturating_sub(2) {
++                    if start_idx == idx && word_start_x > 0 && word_start_x + 2 + word_width >= win_w {
++                        return self.wrap_line(idx);
++                    }
++                    // The word fits as a whole: bypass the legacy per-glyph
++                    // boundary check for every character in this word.
++                    return false;
++                }
++            }
++        }
+@@ -1179,0 +1179,17 @@
++    #[test]
++    fn ascii_words_wrap_before_the_word_instead_of_splitting_it() {
++        let mut t = with_window(70, 600);
++        t.font.sx = 16;
++        t.font.sy = 16;
++        t.append_text(b"one world");
++        t.advance_reveal(0, false, false);
++        let positions: Vec<_> = t.steps.iter().filter_map(|step| match step {
++            TextStep::Glyph(glyph) => Some((glyph.x, glyph.y)),
++            _ => None,
++        }).collect();
++        assert_eq!(positions, [
++            (0, 0), (8, 0), (16, 0), (24, 0),
++            (0, 16), (8, 16), (16, 16), (24, 16), (32, 16),
++        ]);
++    }
++
