@@ -21,6 +21,7 @@ on:
       - "render/**"
       - "tests/**"
       - "tools/android/**"
+      - "tools/gen/app_icon.py"
   pull_request:
     paths:
       - ".github/workflows/yuris-android-runtime.yml"
@@ -87,6 +88,16 @@ jobs:
     steps:
       - name: Check out Nyanroid
         uses: actions/checkout@v4
+
+      - name: Set up Python for transparent launcher assets
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Generate transparent launcher icons
+        run: |
+          python -m pip install --disable-pip-version-check Pillow
+          python tools/gen/app_icon.py
 
       - name: Verify preinstalled build tools
         run: |
