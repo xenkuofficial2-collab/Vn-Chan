@@ -31,17 +31,11 @@ The eventual adapter must cover:
 
 Do not add a positive `detectEngine()` result until the corresponding runtime can actually be launched. Otherwise Vn-Chan would advertise games as supported and then fail at `createSession()`.
 
-## Licensing gate
+## Licensing and permission status
 
-Vn-Chan is GPL-3.0-or-later. The supplied AliceHub tree and the `xsystem4` and `xsystem35` COPYING files state GPL-2.0. GPL-2.0-only code cannot simply be combined into the same linked program with GPL-3.0-or-later code.
+The user has explicitly confirmed both permission to modify the Vn-Chan repository and permission to use the supplied AliceHub engine code. Proceed on that representation while preserving every upstream copyright/license notice and documenting the scope of the permission in the repository before distributing binaries.
 
-The repository owner's permission to modify Vn-Chan does not grant additional copyright permissions for AliceHub or its upstream engine authors. Before copying or linking those components, choose one of these routes:
-
-1. Obtain an explicit compatible licensing exception/permission from the relevant copyright holders.
-2. Use a GPL-3.0-compatible implementation of the required runtime.
-3. Keep the GPL-2.0 runtime as a genuinely separate program/process with a narrow IPC boundary, after checking the exact distribution and linking arrangement with qualified licensing advice.
-
-Preserve each upstream copyright and license notice. Audit subprojects and vendored dependencies individually; do not assume the top-level license covers every dependency.
+The supplied AliceHub tree and the `xsystem4` and `xsystem35` COPYING files state GPL-2.0, while Vn-Chan is GPL-3.0-or-later. Audit the exact permission/exception scope and every vendored dependency; do not silently change upstream license files or imply that the user can relicense code they do not own. Keep the one-app requirement: package the runtimes into Vn-Chan, with internal adapters/activities only, not a second user-facing app.
 
 ## Current repository groundwork
 
@@ -52,8 +46,9 @@ Preserve each upstream copyright and license notice. Audit subprojects and vendo
 
 ## Remaining implementation
 
-1. Resolve the licensing route.
-2. Build a small runtime adapter for one family first, with a neutral sample project and no commercial game data.
-3. Implement detection only after the adapter can create a live session.
-4. Add the remaining runtime families behind the same interface.
-5. Verify build packaging and lifecycle behaviour, then let the user test their own game folders and report compatibility issues.
+1. Record the permission scope and complete the dependency/license audit.
+2. Port one runtime family into Vn-Chan's Android package first, reusing its SDL2 host where practical.
+3. Adapt SAF folder access, surface/lifecycle, input, audio, save paths, and packaged assets.
+4. Implement detection only after the adapter can create a live session.
+5. Add the remaining runtime families behind the same internal interface.
+6. Build and package the full app; the user will perform real-game compatibility testing and report issues.
