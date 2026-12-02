@@ -8,7 +8,7 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 +        if self.flags[idx] == flag::HALF {
 +            let current = self.bytes.get(self.reveal_bytes).copied().unwrap_or(0);
 +            let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'\\'' || b == b'-';
-+            if current.is_ascii_alphanumeric() {
++            if is_word(current) {
 +                let mut start_idx = idx;
 +                let mut start_byte = self.reveal_bytes;
 +                let mut prefix_width = 0i64;
