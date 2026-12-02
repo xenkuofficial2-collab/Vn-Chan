@@ -26,6 +26,16 @@ git -C "$WORK" checkout --detach "$PIN"
 # the patch apply fail on the second run.
 git -C "$WORK" checkout -- .
 
+# Cargo's cache lives outside the disposable upstream checkout. The pinned
+# upstream build script copies its output from "$WORK/target", so expose the
+# external cache at that exact path through a symlink.
+CARGO_TARGET_CACHE="${CARGO_TARGET_DIR:-$WORK/target}"
+if [[ "$CARGO_TARGET_CACHE" != "$WORK/target" ]]; then
+  mkdir -p "$CARGO_TARGET_CACHE"
+  rm -rf "$WORK/target"
+  ln -s "$CARGO_TARGET_CACHE" "$WORK/target"
+fi
+
 # Apply the Android-specific upstream fixes maintained in this fork.
 if ! git -C "$WORK" apply --check "$ROOT/tools/android/yuris-kernel-android.patch"; then
   echo "error: tools/android/yuris-kernel-android.patch does not apply to $PIN" >&2
