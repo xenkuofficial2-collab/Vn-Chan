@@ -110,6 +110,26 @@ build_abi() {
   build_dir="$BUILD_ROOT/build-$abi"
   out_dir="$OUT_ROOT/$abi"
 
+  # Reuse the restored FFmpeg output when the exact source, toolchain, ABI,
+  # API level and build recipe match. Previously the cache restored these
+  # files, but this script still reconfigured and rebuilt every ABI anyway.
+  mkdir -p "$out_dir"
+  local recipe_hash source_hash ndk_revision fingerprint
+  recipe_hash="$(sha256sum "${BASH_SOURCE[0]}" | cut -d' ' -f1)"
+  source_hash="$(sha256sum "$SRC_TAR" | cut -d' ' -f1)"
+  ndk_revision="$(grep -m1 '^Pkg.Revision' "$NDK/source.properties" 2>/dev/null || printf 'unknown')"
+  fingerprint="$(printf '%s\\n' "$recipe_hash" "$source_hash" "$ndk_revision" "$API" "$abi" | sha256sum | cut -d' ' -f1)"
+  if [[ -f "$out_dir/.build-fingerprint" ]] \
+      && [[ "$(cat "$out_dir/.build-fingerprint")" == "$fingerprint" ]] \
+      && [[ -s "$out_dir/lib/libavcodec.a" ]] \
+      && [[ -s "$out_dir/lib/libavformat.a" ]] \
+      && [[ -s "$out_dir/lib/libavutil.a" ]] \
+      && [[ -s "$out_dir/lib/libswscale.a" ]] \
+      && [[ -s "$out_dir/lib/libswresample.a" ]]; then
+    echo "==> FFmpeg $abi: exact cached build found; skipping configure/make/install"
+    return 0
+  fi
+
   local cc="$TOOLCHAIN/bin/${target}${API}-clang"
   local cxx="$TOOLCHAIN/bin/${target}${API}-clang++"
   if [[ ! -x "$cc" ]]; then
@@ -151,6 +171,7 @@ build_abi() {
   make install >/dev/null
   # 只保留静态库;二进制工具已被 --disable-programs 关掉。
   find "$out_dir/lib" -maxdepth 1 -name '*.la' -delete
+  printf '%s\\n' "$fingerprint" > "$out_dir/.build-fingerprint"
   popd >/dev/null
 
   echo "    -> $out_dir"
