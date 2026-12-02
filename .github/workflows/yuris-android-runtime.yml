@@ -69,9 +69,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
-      # The upstream build script reads Cargo's default ./target directory.
-      # Cache that exact directory; the old cache pointed at runner.temp and was unused.
-      CARGO_TARGET_DIR: ${{ runner.temp }}/yuris-cargo-target
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Check out Nyanroid
@@ -157,6 +154,8 @@ jobs:
       - name: Build pinned YU-RIS host libraries
         env:
           ANDROID_API: "27"
+          # runner.temp is step-scoped; keep this at the build step rather than job env.
+          CARGO_TARGET_DIR: ${{ runner.temp }}/yuris-cargo-target
         run: bash tools/android/build-yuris-runtime.sh arm64-v8a x86_64
 
       - name: Set up Gradle caching
