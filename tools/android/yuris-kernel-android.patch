@@ -1277,7 +1277,7 @@ diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
 +            o.color,
 +        );
 +    }
-+    if matches!(style.gradation, Gradation::None) {
++    if matches!(style.gradation, Gradation::None) || style.color == style.color2 {
 +        // The common solid-colour case needs no per-pixel gradient math.
 +        paint_solid_at(
 +            &mut rgba, width, height, &base.coverage, base_w, base_h,
