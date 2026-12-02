@@ -4,6 +4,7 @@ find_package(ZLIB REQUIRED)
 
 add_library(nyan_core STATIC
   src/yuris/probe.cpp
+  src/system/probe.cpp
   src/common/engine.cpp
   src/common/error.cpp
   src/common/file_source.cpp
