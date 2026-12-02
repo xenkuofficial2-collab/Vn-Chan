@@ -104,6 +104,7 @@ index 0000000..1111111 100644
 +    let dw = w + r * 2;
 +    let dh = h + r * 2;
 +    let mut out = vec![0u8; (dw * dh) as usize];
++    // Any nearest site farther than r + 0.5 yields zero coverage; this padded domain is sufficient.
 +    let size = (dw * dh) as usize;
 +    let mut features = vec![DIST_INF; size];
 +    for y in 0..h {
