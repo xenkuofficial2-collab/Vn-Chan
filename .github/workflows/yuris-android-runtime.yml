@@ -92,11 +92,15 @@ jobs:
         with:
           packages: "platform-tools"
 
+      - name: Resolve Android NDK cache path
+        id: ndk-path
+        run: echo "path=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_OUTPUT"
+
       - name: Cache pinned Android NDK
         id: ndk-cache
         uses: actions/cache@v4
         with:
-          path: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+          path: ${{ steps.ndk-path.outputs.path }}
           key: android-ndk-29.0.14206865-${{ runner.os }}
 
       - name: Install pinned Android NDK
