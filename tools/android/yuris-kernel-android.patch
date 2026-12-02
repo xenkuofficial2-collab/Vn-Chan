@@ -2,7 +2,10 @@ diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
 index 0000000..1111111 100644
 --- a/crates/yu-font/src/render.rs
 +++ b/crates/yu-font/src/render.rs
-@@ -509,55 +509,149 @@
+@@ -506,58 +506,152 @@
+ /// Dilate a coverage mask by `radius` px with a round kernel and a 1 px AA
+ /// band. Returns `(coverage, origin_x, origin_y)` where the origin is
+ /// `(-radius, -radius)` relative to the source.
 -fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
 -    let r = radius.max(0);
 -    let dw = w + r * 2;
