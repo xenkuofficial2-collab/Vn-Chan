@@ -161,8 +161,10 @@ diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
 +
 +/// Widths used by the reference renderer are constrained to 1..=16.
 +fn cached_dilation_offsets(radius: usize) -> &'static [DilationOffset] {
-+    static OFFSETS: OnceLock<[Vec<DilationOffset>; 17]> = OnceLock::new();
-+    &OFFSETS.get_or_init(|| std::array::from_fn(|r| build_dilation_offsets(r as i32)))[radius]
++    static OFFSETS: OnceLock<[OnceLock<Vec<DilationOffset>>; 17]> = OnceLock::new();
++    OFFSETS.get_or_init(|| std::array::from_fn(|_| OnceLock::new()))[radius]
++        .get_or_init(|| build_dilation_offsets(radius as i32))
++        .as_slice()
 +}
 +
 +fn dilate(src: &[u8], w: i32, h: i32, radius: i32) -> (Vec<u8>, i32, i32) {
