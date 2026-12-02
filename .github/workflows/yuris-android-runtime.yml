@@ -13,8 +13,13 @@ on:
       - "tools/android/yuris-kernel-android.patch"
       - "tools/android/build-ffmpeg.sh"
       - "docs/yuris-integration.md"
-      - "android/app/src/main/**"
-      - "android/app/build.gradle*"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "android/**"
+      - "core/**"
+      - "render/**"
+      - "tools/android/**"
   pull_request:
     paths:
       - ".github/workflows/yuris-android-runtime.yml"
@@ -22,8 +27,13 @@ on:
       - "tools/android/yuris-kernel-android.patch"
       - "tools/android/build-ffmpeg.sh"
       - "docs/yuris-integration.md"
-      - "android/app/src/main/**"
-      - "android/app/build.gradle*"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "android/**"
+      - "core/**"
+      - "render/**"
+      - "tools/android/**"
 
 permissions:
   contents: read
@@ -79,9 +89,23 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+
+      - name: Cache pinned Android NDK
+        id: ndk-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ANDROID_HOME }}/ndk/29.0.14206865
+          key: android-ndk-29.0.14206865-${{ runner.os }}
+
       - name: Install pinned Android NDK
+        if: steps.ndk-cache.outputs.cache-hit != 'true'
+        run: sdkmanager "ndk;29.0.14206865"
+
+      - name: Export pinned Android NDK paths
         run: |
-          sdkmanager "ndk;29.0.14206865"
+          test -d "$ANDROID_HOME/ndk/29.0.14206865"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
 
