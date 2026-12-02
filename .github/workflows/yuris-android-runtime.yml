@@ -51,6 +51,16 @@ jobs:
       # The patch is applied at build time, so a malformed hunk costs a full
       # FFmpeg + NDK build before failing. Verify it against the pinned
       # upstream first: this job finishes in seconds and gates the build.
+      - name: Verify launcher icon and game-selected font path
+        run: |
+          set -euo pipefail
+          grep -Fq 'android:icon="@mipmap/ic_launcher"' android/app/src/main/AndroidManifest.xml
+          grep -Fq 'android:roundIcon="@mipmap/ic_launcher"' android/app/src/main/AndroidManifest.xml
+          if grep -Fq 'put("font_file"' android/app/src/main/java/dev/nyanroid/YurisActivity.kt; then
+            echo "YU-RIS must not force a host-wide Android font"
+            exit 1
+          fi
+
       - name: Apply the maintained patch to the pinned upstream
         run: |
           set -euo pipefail
