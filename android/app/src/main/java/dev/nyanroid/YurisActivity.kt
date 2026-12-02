@@ -128,36 +128,6 @@ class YurisActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    /**
-     * YU-RIS does not bundle a font. Android system enumeration can find
-     * installed faces, but the game's default MS Gothic family is usually
-     * absent on Android. Inject a Japanese-capable system font as host default.
-     */
-    private fun systemTextFont(): File? {
-        val roots = listOf(File("/system/fonts"), File("/product/fonts"))
-        // Match MS Gothic-style metrics: Latin glyphs are half-width,
-        // while Japanese glyphs are full-width. A Latin monospaced font
-        // makes every ASCII character too wide and wraps words prematurely.
-        val names = listOf(
-            "NotoSansCJK-Regular.ttc",
-            "NotoSansJP-Regular.otf",
-            "NotoSansCJKjp-Regular.otf",
-            "DroidSansFallbackFull.ttf",
-            "DroidSansFallback.ttf",
-            "NotoSans-Regular.ttf",
-            "Roboto-Regular.ttf"
-        )
-        for (root in roots) {
-            for (name in names) {
-                val candidate = File(root, name)
-                if (candidate.isFile && candidate.canRead() && candidate.length() > 1024) {
-                    return candidate
-                }
-            }
-        }
-        return null
-    }
-
     private fun startWhenReady() {
         val root = pendingRoot ?: return
         if (!surfaceReady || initialized) return
@@ -171,8 +141,8 @@ class YurisActivity : Activity(), SurfaceHolder.Callback {
                     put("data_root", root.absolutePath)
                     put("save_root", saveRoot.absolutePath)
                     put("entry", "SYSTEM_START")
-                    // Provide an installed Japanese font as YU-RIS host default.
-                    systemTextFont()?.let { put("font_file", it.absolutePath) }
+                    // Do not inject an Android-wide font here: let the runtime resolve the
+                    // game's requested face first, then use system fallback only for missing glyphs.
                     // GPU rendering presents straight to SurfaceView. The old "soft"
                     // path copied every frame through CPU pixels and a Bitmap.
                     put("backend", "wgpu")
