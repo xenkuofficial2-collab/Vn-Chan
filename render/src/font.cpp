@@ -233,11 +233,17 @@ const Glyph& FontAtlas::edge(uint32_t cp, int px, bool around, bool rightdown) {
                 }
 
                 if (rightdown) {
-                    // Preserve the exact original shadow formula using retained scratch storage.
-                    edgeScratchBase_ = edgeScratchResult_;
+                    // Keep the completed around-mask as the input without copying the entire
+                    // bitmap. Every interior output pixel is overwritten below; only the top
+                    // row and left column need clearing to preserve the original zero padding.
+                    edgeScratchBase_.swap(edgeScratchResult_);
+                    edgeScratchResult_.resize(count);
+                    std::fill_n(edgeScratchResult_.data(), W, 0);
                     for (int y = 1; y < H; ++y) {
+                        uint8_t* outRow = edgeScratchResult_.data() + static_cast<size_t>(y) * W;
+                        outRow[0] = 0;
                         for (int x = 1; x < W; ++x) {
-                            edgeScratchResult_[static_cast<size_t>(y) * W + x] =
+                            outRow[x] =
                                 static_cast<uint8_t>(std::min(255, at(edgeScratchA_, x - 1, y - 1) +
                                                                      at(edgeScratchBase_, x - 1, y - 1) +
                                                                      at(edgeScratchBase_, x, y)));
