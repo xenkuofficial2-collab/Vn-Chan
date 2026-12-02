@@ -4,6 +4,7 @@
 #include <cstring>
 #include <cmath>
 #include <cstdio>
+#include <chrono>
 #include <string>
 #include <unordered_map>
 
@@ -612,6 +613,8 @@ void StageRenderer::begin(int targetW, int targetH) {
 void StageRenderer::flush() {
     if (batch_.empty()) return;
     if (batchMode_ == Mode::Glyph) {
+        ++perfGlyphFlushes_;
+        perfGlyphVertices_ += batch_.size();
         // A glyph batch references exactly one atlas (batchTex_). Flushing every loaded
         // font here needlessly walks and potentially uploads unrelated atlases at every
         // texture/mode boundary. Resolve the owning atlas and upload only that one.
@@ -658,6 +661,7 @@ void StageRenderer::flush() {
 void StageRenderer::quad(Mode mode, GLuint tex, const Rect& r, float u0, float v0, float u1, float v1, uint32_t argb,
                          float alpha) {
     if (alpha <= 0.0f) return;
+    if (mode == Mode::Glyph) ++perfGlyphQuads_;
     if (!batch_.empty() && (mode != batchMode_ || (mode != Mode::Solid && tex != batchTex_))) flush();
     batchMode_ = mode;
     batchTex_ = tex;
@@ -3296,6 +3300,7 @@ void StageRenderer::drawScreenWipe(const std::vector<cs2::FesQuad>& overlay, uin
 void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, int height, GLuint target,
                            const std::vector<cs2::FesQuad>& overlay, const std::vector<cs2::FesQuad>* window,
                            const std::vector<cs2::FesQuad>* top) {
+    const auto perfFrameStart = std::chrono::steady_clock::now();
     windowQuads_ = window;
     lastOverlay_ = overlay;
     drawScene(stage, frame);
@@ -3340,6 +3345,21 @@ void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, i
         glBindFramebuffer(GL_FRAMEBUFFER, target);
         haveLastFrame_ = true;
         lastFrameAt_ = frame;
+    }
+    // Low-frequency native diagnostics: no per-glyph logging or synchronous GPU queries.
+    if (frame % 120 == 0) {
+        uint64_t hits = 0, misses = 0, edgeNs = 0, uploads = 0, uploadBytes = 0, rollovers = 0;
+        auto collect = [&](FontAtlas* a) { if (!a) return; const auto p = a->perfStats(); hits += p.edgeHits; misses += p.edgeMisses; edgeNs += p.edgeNanoseconds; uploads += p.uploadCalls; uploadBytes += p.uploadBytes; rollovers += p.rollovers; a->resetPerfStats(); };
+        collect(font_.get());
+        for (auto& [key, atlas] : fonts_) collect(atlas.get());
+        const double frameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - perfFrameStart).count();
+        std::fprintf(stderr, "[VnChanPerf] frame=%llu render_ms=%.3f glyph_quads=%llu glyph_flushes=%llu glyph_vertices=%llu edge_hits=%llu edge_misses=%llu edge_ms=%.3f atlas_uploads=%llu atlas_upload_kib=%llu atlas_rollovers=%llu\\n",
+                     static_cast<unsigned long long>(frame), frameMs, static_cast<unsigned long long>(perfGlyphQuads_),
+                     static_cast<unsigned long long>(perfGlyphFlushes_), static_cast<unsigned long long>(perfGlyphVertices_),
+                     static_cast<unsigned long long>(hits), static_cast<unsigned long long>(misses), edgeNs / 1e6,
+                     static_cast<unsigned long long>(uploads), static_cast<unsigned long long>(uploadBytes / 1024),
+                     static_cast<unsigned long long>(rollovers));
+        perfGlyphQuads_ = perfGlyphFlushes_ = perfGlyphVertices_ = 0;
     }
 }
 

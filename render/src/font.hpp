@@ -20,6 +20,9 @@ struct Glyph {
 // Glyph cache backed by a single-channel GL texture, rasterised on demand with stb_truetype.
 class FontAtlas {
 public:
+    struct PerfStats { uint64_t edgeHits = 0, edgeMisses = 0, edgeNanoseconds = 0, uploadCalls = 0, uploadBytes = 0, rollovers = 0; };
+    PerfStats perfStats() const { return perf_; }
+    void resetPerfStats() { perf_ = {}; }
     // `fakeBold`: bold asked of a face that is not bold, which Windows draws bolder itself (see
     // rasterize).
     explicit FontAtlas(Bytes ttf, int face = 0, bool fakeBold = false);
@@ -76,6 +79,7 @@ private:
     std::unordered_map<uint64_t, Glyph> glyphs_;
     std::unordered_map<uint64_t, Glyph> edges_;
     uint32_t generation_ = 0;
+    PerfStats perf_{};
 };
 
 // Decodes the next UTF-8 code point from `s` at `i` (advancing `i`).

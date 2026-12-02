@@ -1,6 +1,7 @@
 #include "font.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -138,6 +139,7 @@ bool FontAtlas::reserve(int w, int h, int& x, int& y) {
     }
     if (penY_ + h + 1 >= size_) {
         // Atlas full: start over. Glyphs are re-rasterised as they are requested again.
+        ++perf_.rollovers;
         std::fill(pixels_.begin(), pixels_.end(), 0);
         glyphs_.clear();
         edges_.clear();
@@ -174,7 +176,9 @@ const Glyph& FontAtlas::edge(uint32_t cp, int px, bool around, bool rightdown) {
     const uint64_t key = (static_cast<uint64_t>(px) << 34) | (static_cast<uint64_t>(around) << 33) |
                          (static_cast<uint64_t>(rightdown) << 32) | cp;
     auto it = edges_.find(key);
-    if (it != edges_.end()) return it->second;
+    if (it != edges_.end()) { ++perf_.edgeHits; return it->second; }
+    ++perf_.edgeMisses;
+    const auto edgeStart = std::chrono::steady_clock::now();
 
     Glyph e{};
     if (valid_ && (around || rightdown)) {
@@ -260,6 +264,7 @@ const Glyph& FontAtlas::edge(uint32_t cp, int px, bool around, bool rightdown) {
             }
         }
     }
+    perf_.edgeNanoseconds += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - edgeStart).count());
     return edges_.emplace(key, e).first->second;
 }
 
@@ -269,6 +274,8 @@ void FontAtlas::flush() {
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     if (fullDirty_) {
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, size_, size_, GL_RED, GL_UNSIGNED_BYTE, pixels_.data());
+        ++perf_.uploadCalls;
+        perf_.uploadBytes += static_cast<uint64_t>(size_) * size_;
     } else {
         // GLES 3.0 row-length support lets each glyph upload directly from the full CPU atlas.
         // This avoids transferring the entire 4 MiB texture for every newly encountered glyph.
@@ -276,6 +283,8 @@ void FontAtlas::flush() {
         for (const DirtyRect& r : dirtyRects_) {
             const uint8_t* region = pixels_.data() + static_cast<size_t>(r.y) * size_ + r.x;
             glTexSubImage2D(GL_TEXTURE_2D, 0, r.x, r.y, r.w, r.h, GL_RED, GL_UNSIGNED_BYTE, region);
+            ++perf_.uploadCalls;
+            perf_.uploadBytes += static_cast<uint64_t>(r.w) * r.h;
         }
         glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
     }

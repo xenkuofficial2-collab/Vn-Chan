@@ -187,6 +187,7 @@ private:
         size_t bytes = 0;
         std::list<std::string>::iterator lru;
     };
+    uint64_t perfGlyphQuads_ = 0, perfGlyphFlushes_ = 0, perfGlyphVertices_ = 0;
     struct Vertex {
         float x, y, u, v;
         float r, g, b, a;
