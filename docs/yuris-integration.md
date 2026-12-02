@@ -163,7 +163,7 @@ must not be treated as proof of a particular binary layout.
 
 ## Dialogue layout and text-effect performance follow-up
 
-The maintained Android patch targets the pinned `yuris-kernel` revision above.
+The maintained Android patch targets the pinned `yuris-kernel` revision above. The crowned-character launcher artwork is packaged as a resource in the same Vn-Chan APK; it does not introduce a companion app.
 
 - **Wrapping:** add word-aware wrapping for ASCII runs in dialogue. When a complete English word fits the text window but not the remaining line width, move the word to the next line rather than leaving fragments such as `classr / oom`. The original legacy CP932 cell-width rules and CJK line-breaking behaviour remain unchanged; words wider than the whole text window may still wrap character-by-character.
 - **Font fallback:** Android continues to use the installed Japanese-capable font source and per-glyph fallback. This does not guarantee the exact metrics of MS Gothic; proportional-font differences remain a separate compatibility issue to evaluate from user screenshots.
