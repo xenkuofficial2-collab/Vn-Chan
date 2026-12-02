@@ -61,8 +61,12 @@ private:
     bool valid_ = false;
     int ascent_ = 0, descent_ = 0, lineGap_ = 0;
 
-    static constexpr int kSize = 2048;
+    // Use the largest commonly supported GLES 3 texture size for dialogue glyphs.
+    // A 4096² atlas provides four times the old capacity when the device supports it.
+    int size_ = 2048;
     std::vector<uint8_t> pixels_;
+    // Reused CPU work buffers avoid repeated full-mask allocations per new glyph.
+    std::vector<uint8_t> edgeScratchA_, edgeScratchRow_, edgeScratchResult_, edgeScratchBase_;
     int penX_ = 1, penY_ = 1, rowHeight_ = 0;
     struct DirtyRect { int x, y, w, h; };
     bool dirty_ = false;

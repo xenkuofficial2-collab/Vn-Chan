@@ -17,14 +17,18 @@ uint32_t nextCodepoint(const std::string& s, size_t& i) {
 }
 
 FontAtlas::FontAtlas(Bytes ttf, int face, bool fakeBold)
-    : data_(std::move(ttf)), face_(face), fakeBold_(fakeBold), pixels_(kSize * kSize, 0) {
+    : data_(std::move(ttf)), face_(face), fakeBold_(fakeBold) {
+    GLint maxTextureSize = 2048;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
+    size_ = maxTextureSize >= 4096 ? 4096 : 2048;
+    pixels_.assign(static_cast<size_t>(size_) * size_, 0);
     if (!data_.empty() && stbtt_InitFont(&info_, data_.data(), stbtt_GetFontOffsetForIndex(data_.data(), face))) {
         valid_ = true;
         stbtt_GetFontVMetrics(&info_, &ascent_, &descent_, &lineGap_);
     }
     glGenTextures(1, &texture_);
     glBindTexture(GL_TEXTURE_2D, texture_);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, kSize, kSize, 0, GL_RED, GL_UNSIGNED_BYTE, pixels_.data());
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, size_, size_, 0, GL_RED, GL_UNSIGNED_BYTE, pixels_.data());
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -111,11 +115,11 @@ const Glyph& FontAtlas::glyph(uint32_t cp, int px) {
         int ax = 0, ay = 0;
         if (rasterize(cp, px, a, x0, y0, w, h) && reserve(w, h, ax, ay)) {
             for (int y = 0; y < h; ++y)
-                std::memcpy(&pixels_[static_cast<size_t>(ay + y) * kSize + ax], &a[static_cast<size_t>(y) * w], static_cast<size_t>(w));
-            g.u0 = static_cast<float>(ax) / kSize;
-            g.v0 = static_cast<float>(ay) / kSize;
-            g.u1 = static_cast<float>(ax + w) / kSize;
-            g.v1 = static_cast<float>(ay + h) / kSize;
+                std::memcpy(&pixels_[static_cast<size_t>(ay + y) * size_ + ax], &a[static_cast<size_t>(y) * w], static_cast<size_t>(w));
+            g.u0 = static_cast<float>(ax) / size_;
+            g.v0 = static_cast<float>(ay) / size_;
+            g.u1 = static_cast<float>(ax + w) / size_;
+            g.v1 = static_cast<float>(ay + h) / size_;
             g.x0 = static_cast<float>(x0);
             g.y0 = static_cast<float>(y0);
             g.x1 = static_cast<float>(x0 + w);
@@ -126,13 +130,13 @@ const Glyph& FontAtlas::glyph(uint32_t cp, int px) {
 }
 
 bool FontAtlas::reserve(int w, int h, int& x, int& y) {
-    if (w + 2 >= kSize || h + 2 >= kSize) return false;
-    if (penX_ + w + 1 >= kSize) {
+    if (w + 2 >= size_ || h + 2 >= size_) return false;
+    if (penX_ + w + 1 >= size_) {
         penX_ = 1;
         penY_ += rowHeight_ + 1;
         rowHeight_ = 0;
     }
-    if (penY_ + h + 1 >= kSize) {
+    if (penY_ + h + 1 >= size_) {
         // Atlas full: start over. Glyphs are re-rasterised as they are requested again.
         std::fill(pixels_.begin(), pixels_.end(), 0);
         glyphs_.clear();
@@ -171,72 +175,88 @@ const Glyph& FontAtlas::edge(uint32_t cp, int px, bool around, bool rightdown) {
                          (static_cast<uint64_t>(rightdown) << 32) | cp;
     auto it = edges_.find(key);
     if (it != edges_.end()) return it->second;
+
     Glyph e{};
-    int x0 = 0, y0 = 0, w = 0, h = 0;
-    std::vector<uint8_t> glyphAlpha;
-    // The base glyph is already rasterized and cached in this same CPU atlas. Reuse its
-    // coverage instead of running rasterize() again (fake-bold faces otherwise do 9 stb passes).
     if (valid_ && (around || rightdown)) {
-        const Glyph& base = glyph(cp, px);
+        // Copy the small Glyph record before reserve(): reserve may roll over the atlas
+        // and clear the glyph map, invalidating references into it.
+        const Glyph base = glyph(cp, px);
         if (base.x1 > base.x0 && base.y1 > base.y0) {
-            const int gx = static_cast<int>(std::lround(base.u0 * kSize));
-            const int gy = static_cast<int>(std::lround(base.v0 * kSize));
-            const int gx1 = static_cast<int>(std::lround(base.u1 * kSize));
-            const int gy1 = static_cast<int>(std::lround(base.v1 * kSize));
-            x0 = static_cast<int>(std::lround(base.x0));
-            y0 = static_cast<int>(std::lround(base.y0));
-            w = gx1 - gx;
-            h = gy1 - gy;
+            const int gx = static_cast<int>(std::lround(base.u0 * size_));
+            const int gy = static_cast<int>(std::lround(base.v0 * size_));
+            const int gx1 = static_cast<int>(std::lround(base.u1 * size_));
+            const int gy1 = static_cast<int>(std::lround(base.v1 * size_));
+            const int x0 = static_cast<int>(std::lround(base.x0));
+            const int y0 = static_cast<int>(std::lround(base.y0));
+            const int w = gx1 - gx;
+            const int h = gy1 - gy;
             if (w > 0 && h > 0) {
-                glyphAlpha.resize(static_cast<size_t>(w) * h);
-                for (int row = 0; row < h; ++row)
-                    std::memcpy(&glyphAlpha[static_cast<size_t>(row) * w],
-                                &pixels_[static_cast<size_t>(gy + row) * kSize + gx],
+                constexpr int kPad = 2;
+                const int x1 = x0 + w, y1 = y0 + h;
+                const int W = w + 2 * kPad, H = h + 2 * kPad;
+                const size_t count = static_cast<size_t>(W) * H;
+
+                // Read directly from the base atlas into the padded scratch mask.
+                edgeScratchA_.assign(count, 0);
+                for (int row = 0; row < h; ++row) {
+                    std::memcpy(&edgeScratchA_[static_cast<size_t>(kPad + row) * W + kPad],
+                                &pixels_[static_cast<size_t>(gy + row) * size_ + gx],
                                 static_cast<size_t>(w));
-            }
-        }
-    }
-    if (!glyphAlpha.empty()) {
-        const int x1 = x0 + w, y1 = y0 + h;
-        {
-            // The glyph's alpha, padded by 2 on each side (the font image's margin).
-            constexpr int kPad = 2;
-            const int W = w + 2 * kPad, H = h + 2 * kPad;
-            std::vector<uint8_t> a(static_cast<size_t>(W) * H, 0), edge(a.size(), 0), row(a.size(), 0);
-            for (int y = 0; y < h; ++y)
-                std::memcpy(&a[static_cast<size_t>(kPad + y) * W + kPad], &glyphAlpha[static_cast<size_t>(y) * w], static_cast<size_t>(w));
-            auto at = [&](const std::vector<uint8_t>& v, int x, int y) -> int {
-                return x < 0 || y < 0 || x >= W || y >= H ? 0 : v[static_cast<size_t>(y) * W + x];
-            };
-            if (around) {
-                for (int y = 0; y < H; ++y)
-                    for (int x = 0; x < W; ++x)
-                        row[static_cast<size_t>(y) * W + x] = static_cast<uint8_t>(std::min(255, at(a, x - 1, y) + at(a, x, y) + at(a, x + 1, y)));
-                for (int y = 0; y < H; ++y)
-                    for (int x = 0; x < W; ++x)
-                        edge[static_cast<size_t>(y) * W + x] =
-                            static_cast<uint8_t>(std::min(255, at(row, x, y - 1) + at(row, x, y) + at(row, x, y + 1)));
-            }
-            if (rightdown) {
-                // Each pixel from the edge as it was: the glyph and the edge one pixel up-left added.
-                std::vector<uint8_t> base = edge;
-                for (int y = 1; y < H; ++y)
-                    for (int x = 1; x < W; ++x)
-                        edge[static_cast<size_t>(y) * W + x] = static_cast<uint8_t>(
-                            std::min(255, at(a, x - 1, y - 1) + at(base, x - 1, y - 1) + at(base, x, y)));
-            }
-            int ax = 0, ay = 0;
-            if (reserve(W, H, ax, ay)) {
-                for (int y = 0; y < H; ++y)
-                    std::memcpy(&pixels_[static_cast<size_t>(ay + y) * kSize + ax], &edge[static_cast<size_t>(y) * W], static_cast<size_t>(W));
-                e.u0 = static_cast<float>(ax) / kSize;
-                e.v0 = static_cast<float>(ay) / kSize;
-                e.u1 = static_cast<float>(ax + W) / kSize;
-                e.v1 = static_cast<float>(ay + H) / kSize;
-                e.x0 = static_cast<float>(x0 - kPad);
-                e.y0 = static_cast<float>(y0 - kPad);
-                e.x1 = static_cast<float>(x1 + kPad);
-                e.y1 = static_cast<float>(y1 + kPad);
+                }
+                edgeScratchRow_.assign(count, 0);
+                edgeScratchResult_.assign(count, 0);
+                auto at = [&](const std::vector<uint8_t>& v, int x, int y) -> int {
+                    return x < 0 || y < 0 || x >= W || y >= H ? 0 : v[static_cast<size_t>(y) * W + x];
+                };
+
+                if (around) {
+                    for (int y = 0; y < H; ++y) {
+                        for (int x = 0; x < W; ++x) {
+                            edgeScratchRow_[static_cast<size_t>(y) * W + x] =
+                                static_cast<uint8_t>(std::min(255, at(edgeScratchA_, x - 1, y) +
+                                                                     at(edgeScratchA_, x, y) +
+                                                                     at(edgeScratchA_, x + 1, y)));
+                        }
+                    }
+                    for (int y = 0; y < H; ++y) {
+                        for (int x = 0; x < W; ++x) {
+                            edgeScratchResult_[static_cast<size_t>(y) * W + x] =
+                                static_cast<uint8_t>(std::min(255, at(edgeScratchRow_, x, y - 1) +
+                                                                     at(edgeScratchRow_, x, y) +
+                                                                     at(edgeScratchRow_, x, y + 1)));
+                        }
+                    }
+                }
+
+                if (rightdown) {
+                    // Preserve the exact original shadow formula using retained scratch storage.
+                    edgeScratchBase_ = edgeScratchResult_;
+                    for (int y = 1; y < H; ++y) {
+                        for (int x = 1; x < W; ++x) {
+                            edgeScratchResult_[static_cast<size_t>(y) * W + x] =
+                                static_cast<uint8_t>(std::min(255, at(edgeScratchA_, x - 1, y - 1) +
+                                                                     at(edgeScratchBase_, x - 1, y - 1) +
+                                                                     at(edgeScratchBase_, x, y)));
+                        }
+                    }
+                }
+
+                int ax = 0, ay = 0;
+                if (reserve(W, H, ax, ay)) {
+                    for (int row = 0; row < H; ++row) {
+                        std::memcpy(&pixels_[static_cast<size_t>(ay + row) * size_ + ax],
+                                    &edgeScratchResult_[static_cast<size_t>(row) * W],
+                                    static_cast<size_t>(W));
+                    }
+                    e.u0 = static_cast<float>(ax) / size_;
+                    e.v0 = static_cast<float>(ay) / size_;
+                    e.u1 = static_cast<float>(ax + W) / size_;
+                    e.v1 = static_cast<float>(ay + H) / size_;
+                    e.x0 = static_cast<float>(x0 - kPad);
+                    e.y0 = static_cast<float>(y0 - kPad);
+                    e.x1 = static_cast<float>(x1 + kPad);
+                    e.y1 = static_cast<float>(y1 + kPad);
+                }
             }
         }
     }
@@ -248,13 +268,13 @@ void FontAtlas::flush() {
     glBindTexture(GL_TEXTURE_2D, texture_);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     if (fullDirty_) {
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kSize, kSize, GL_RED, GL_UNSIGNED_BYTE, pixels_.data());
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, size_, size_, GL_RED, GL_UNSIGNED_BYTE, pixels_.data());
     } else {
         // GLES 3.0 row-length support lets each glyph upload directly from the full CPU atlas.
         // This avoids transferring the entire 4 MiB texture for every newly encountered glyph.
-        glPixelStorei(GL_UNPACK_ROW_LENGTH, kSize);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, size_);
         for (const DirtyRect& r : dirtyRects_) {
-            const uint8_t* region = pixels_.data() + static_cast<size_t>(r.y) * kSize + r.x;
+            const uint8_t* region = pixels_.data() + static_cast<size_t>(r.y) * size_ + r.x;
             glTexSubImage2D(GL_TEXTURE_2D, 0, r.x, r.y, r.w, r.h, GL_RED, GL_UNSIGNED_BYTE, region);
         }
         glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
