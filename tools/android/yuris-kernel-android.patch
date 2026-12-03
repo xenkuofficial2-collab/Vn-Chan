@@ -2305,7 +2305,7 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 diff --git a/crates/yu-render/wgpu/src/plan.rs b/crates/yu-render/wgpu/src/plan.rs
 --- a/crates/yu-render/wgpu/src/plan.rs
 +++ b/crates/yu-render/wgpu/src/plan.rs
-@@ -3711,155 +3711,206 @@
+@@ -3711,155 +3711,251 @@
 -        if let Some(gpu_text) = text_gpu.as_mut() {
 -            if !has_image_glyph && layout.is_none() && raw.is_identity() && !draws.is_empty() {
 -                let mut placements: Vec<yu_render_core::GlyphPlacement> = Vec::new();
@@ -2462,14 +2462,59 @@ diff --git a/crates/yu-render/wgpu/src/plan.rs b/crates/yu-render/wgpu/src/plan.
 -            }
 -        }
 +        if let Some(gpu_text) = text_gpu.as_mut() {
-+            if !has_image_glyph && layout.is_none() && raw.is_identity() && !draws.is_empty() {
-+                let identity = text_gpu_identity(revision, signature, raw.hash, base_key);
++            let use_layout_gpu = layout.is_some() && draws.is_empty();
++            if !has_image_glyph
++                && raw.is_identity()
++                && (use_layout_gpu || (layout.is_none() && !draws.is_empty()))
++            {
++                // 自动逐字文本原本绕过 GPU 字形通道。把每个已提交 glyph
++                // 映射成单字 TextDraw，复用同一字体栅格/atlas/增量前缀路径。
++                // set=0 保持 TextLayoutFrame 的单次绘制语义，不套 CGACT 偏移。
++                let layout_draws: Vec<yu_gfx::TextDraw> = if use_layout_gpu {
++                    layout
++                        .map(|layout| {
++                            layout
++                                .glyphs
++                                .iter()
++                                .map(|glyph| {
++                                    let mut style = layout.style.clone();
++                                    style.size_x = i64::from(glyph.width.max(0));
++                                    style.size_y = i64::from(glyph.height.max(0));
++                                    style.antialias = glyph.style.antialias;
++                                    style.bold = glyph.style.bold;
++                                    style.gradation = i64::from(glyph.style.gradation);
++                                    style.color = glyph.style.fg & 0x00FF_FFFF;
++                                    style.color2 = Some(glyph.style.bg & 0x00FF_FFFF);
++                                    style.draw_mode = i64::from(glyph.draw_mode);
++                                    yu_gfx::TextDraw {
++                                        target: id.clone(),
++                                        bytes: glyph.bytes.to_vec(),
++                                        codec: glyph.codec,
++                                        x: glyph.x,
++                                        y: glyph.y,
++                                        style,
++                                        set: 0,
++                                        bno: None,
++                                        image: None,
++                                    }
++                                })
++                                .collect()
++                        })
++                        .unwrap_or_default()
++                } else {
++                    Vec::new()
++                };
++                let gpu_draws: Vec<&yu_gfx::TextDraw> = if use_layout_gpu {
++                    layout_draws.iter().collect()
++                } else {
++                    draws.to_vec()
++                };
 +                if let Some(target) = gpu_text.cached(&id, identity) {
 +                    merge_text_stats(
 +                        acc,
 +                        yu_render_core::TextPaintStats {
-+                            draws: draws.len(),
-+                            glyphs: draws.len(),
++                            draws: gpu_draws.len(),
++                            glyphs: gpu_draws.len(),
 +                            ..yu_render_core::TextPaintStats::default()
 +                        },
 +                    );
@@ -2494,18 +2539,18 @@ diff --git a/crates/yu-render/wgpu/src/plan.rs b/crates/yu-render/wgpu/src/plan.
 +                    raw.tex.id,
 +                    dims.0,
 +                    dims.1,
-+                    &draws,
++                    &gpu_draws,
 +                ) {
 +                    prefix_count = count;
-+                    if count == draws.len() {
++                    if count == gpu_draws.len() {
 +                        let target = gpu_text
-+                            .mark_prefix(&id, identity, base_key, &draws, count)
++                            .mark_prefix(&id, identity, base_key, &gpu_draws, count)
 +                            .unwrap_or(target);
 +                        merge_text_stats(
 +                            acc,
 +                            yu_render_core::TextPaintStats {
-+                                draws: draws.len(),
-+                                glyphs: draws.len(),
++                                draws: gpu_draws.len(),
++                                glyphs: gpu_draws.len(),
 +                                ..yu_render_core::TextPaintStats::default()
 +                            },
 +                        );
@@ -2528,7 +2573,7 @@ diff --git a/crates/yu-render/wgpu/src/plan.rs b/crates/yu-render/wgpu/src/plan.
 +                let mut collected = true;
 +                let mut gpu_glyphs = 0u32;
 +                let mut gpu_missing = 0usize;
-+                for draw in draws.iter().skip(prefix_count) {
++                for draw in gpu_draws.iter().skip(prefix_count) {
 +                    // 缺字形按 CPU 路径同口径跳过(只记 missing),不整体失败:
 +                    // 整层回退到 CPU 合成会同步读回整层像素(实测 25~30ms)。
 +                    match text.collect_glyphs_skipping_missing(draw) {
@@ -2573,7 +2618,7 @@ diff --git a/crates/yu-render/wgpu/src/plan.rs b/crates/yu-render/wgpu/src/plan.
 +                        identity,
 +                        base_key,
 +                        Rc::clone(&raw.tex),
-+                        &draws,
++                        &gpu_draws,
 +                        prefix_count,
 +                        &placements,
 +                    ) {
@@ -2581,7 +2626,7 @@ diff --git a/crates/yu-render/wgpu/src/plan.rs b/crates/yu-render/wgpu/src/plan.
 +                            merge_text_stats(
 +                                acc,
 +                                yu_render_core::TextPaintStats {
-+                                    draws: draws.len(),
++                                    draws: gpu_draws.len(),
 +                                    glyphs: gpu_glyphs as usize,
 +                                    ..yu_render_core::TextPaintStats::default()
 +                                },
@@ -2613,7 +2658,7 @@ diff --git a/crates/yu-render/wgpu/src/plan.rs b/crates/yu-render/wgpu/src/plan.
 +                                    "[text-gpu] fallback layer={} reason={reason} \
 +                                     draws={} glyphs={} raw={}x{}",
 +                                    id.display(),
-+                                    draws.len(),
++                                    gpu_draws.len(),
 +                                    gpu_glyphs,
 +                                    raw.width,
 +                                    raw.height
@@ -2624,12 +2669,12 @@ diff --git a/crates/yu-render/wgpu/src/plan.rs b/crates/yu-render/wgpu/src/plan.
 +                    }
 +                } else if collected && prefix_count > 0 {
 +                    if let Some(target) =
-+                        gpu_text.mark_prefix(&id, identity, base_key, &draws, prefix_count)
++                        gpu_text.mark_prefix(&id, identity, base_key, &gpu_draws, prefix_count)
 +                    {
 +                        merge_text_stats(
 +                            acc,
 +                            yu_render_core::TextPaintStats {
-+                                draws: draws.len(),
++                                draws: gpu_draws.len(),
 +                                glyphs: gpu_glyphs as usize,
 +                                ..yu_render_core::TextPaintStats::default()
 +                            },
@@ -2657,7 +2702,7 @@ diff --git a/crates/yu-render/wgpu/src/plan.rs b/crates/yu-render/wgpu/src/plan.
 +                            "[text-gpu] skip layer={} reason={why} \
 +                             draws={} glyphs={} raw={}x{}",
 +                            id.display(),
-+                            draws.len(),
++                            gpu_draws.len(),
 +                            gpu_glyphs,
 +                            raw.width,
 +                            raw.height
@@ -2667,6 +2712,7 @@ diff --git a/crates/yu-render/wgpu/src/plan.rs b/crates/yu-render/wgpu/src/plan.
 +                }
 +            }
 +        }
+
 diff --git a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl b/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
 --- a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
 +++ b/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
