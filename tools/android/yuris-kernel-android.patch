@@ -1986,7 +1986,7 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
  }
 +
 +type PersistentGlyphKeys = HashMap<usize, (Weak<yu_font::GlyphImage>, GlyphAtlasKey)>;
-@@ -108,10 +109,21 @@
+@@ -108,9 +109,20 @@
 -    fn key_for(&mut self, image: &Arc<yu_font::GlyphImage>) -> GlyphAtlasKey {
 +    fn key_for(
 +        &mut self,
@@ -2009,17 +2009,17 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
          self.by_ptr.insert(ptr, key);
          self.unique.insert(key);
          key
-@@ -399,6 +410,7 @@
+@@ -399,3 +410,4 @@
      cache: BTreeMap<LayerId, Entry>,
      atlas: GlyphAtlas,
 +    persistent_glyph_keys: PersistentGlyphKeys,
      clock: u64,
-@@ -496,6 +508,7 @@
+@@ -496,3 +508,4 @@
              cache: BTreeMap::new(),
              atlas: GlyphAtlas::new(),
 +            persistent_glyph_keys: HashMap::new(),
              clock: 0,
-@@ -527,6 +540,7 @@
+@@ -527,3 +540,4 @@
      pub fn clear(&mut self) {
          self.cache.clear();
 +        self.persistent_glyph_keys.clear();
