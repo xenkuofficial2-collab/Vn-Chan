@@ -258,3 +258,153 @@ diff --git a/crates/yu-render/wgpu/tests/wgpu.rs b/crates/yu-render/wgpu/tests/w
 +}
 +
 +#[test]
+@@ -1505,70 +1505,79 @@
+-fn cgact_text_layer_frames_match_soft_exactly() {
+-    let table = table();
+-    let Some(mut gpu) = renderer_or_skip(store(&[(
+-        b"dark.png",
+-        png_bytes_for(32, 32, Rgba([0, 0, 0, 255])),
+-    )])) else {
+-        return;
+-    };
+-    let mut soft = SoftRenderer::new(store(&[(
+-        b"dark.png",
+-        png_bytes_for(32, 32, Rgba([0, 0, 0, 255])),
+-    )]));
+-    if !soft.text_composer().available() {
+-        SKIPPED.fetch_add(1, Ordering::Relaxed);
+-        println!("SKIP cgact_text_layer_frames_match_soft_exactly: no system font");
+-        return;
+-    }
+-    let mut gfx = state(Viewport::new(32, 32), [255, 255, 255, 255]);
+-    gfx.consume_events(&[
+-        VmEvent::FrameStart { frame: 1 },
+-        call(
+-            1,
+-            "CG",
+-            vec![
+-                arg(&table, "CG", "ID", Value::Str(b"TX".to_vec())),
+-                arg(&table, "CG", "FILE", Value::Str(b"dark".to_vec())),
+-            ],
+-        ),
+-        call(
+-            1,
+-            "FONT",
+-            vec![
+-                arg(&table, "FONT", "SX", Value::Int(16)),
+-                arg(&table, "FONT", "SY", Value::Int(16)),
+-                arg(&table, "FONT", "COLOR", Value::Int(0x00_FF00)),
+-            ],
+-        ),
+-        call(
+-            1,
+-            "CGACT",
+-            vec![
+-                arg(&table, "CGACT", "ID", Value::Str(b"TX".to_vec())),
+-                arg(&table, "CGACT", "TEXT", Value::Int(1)),
+-                arg(&table, "CGACT", "SET", Value::Int(0)),
+-                arg(&table, "CGACT", "SETSTR", Value::Str(b"A".to_vec())),
+-                arg(&table, "CGACT", "X", Value::Int(0)),
+-                arg(&table, "CGACT", "Y", Value::Int(0)),
+-            ],
+-        ),
+-        VmEvent::FrameEnd { frame: 1 },
+-    ]);
+-    let frame = gfx.frame();
+-    assert_eq!(frame.text_draws.len(), 1);
+-
+-    let soft_out = soft.render_frame(&frame);
+-    let gpu_out = gpu.render_frame(&frame).expect("render");
+-    assert_eq!(soft_out.report.text_draws, 1);
+-    assert_eq!(gpu_out.report.text_draws, 1);
+-    assert_eq!(soft_out.report.text_glyphs, 1);
+-    assert_eq!(gpu_out.report.text_glyphs, 1);
+-    assert_eq!(
+-        comparable_text_diags(&soft_out.report.text_diags),
+-        comparable_text_diags(&gpu_out.report.text_diags)
+-    );
+-    assert_eq!(
+-        soft_out.surface.rgba, gpu_out.surface.rgba,
+-        "CGACT[TEXT] layer frame must be pixel-identical across backends"
+-    );
+-}
+-
++fn cgact_text_layer_frames_match_soft_exactly() {
++    let table = table();
++    let Some(mut gpu) = renderer_or_skip(store(&[])) else {
++        return;
++    };
++    let mut soft = SoftRenderer::new(store(&[]));
++    if !soft.text_composer().available() {
++        SKIPPED.fetch_add(1, Ordering::Relaxed);
++        println!("SKIP cgact_text_layer_frames_match_soft_exactly: no system font");
++        return;
++    }
++    let mut gfx = state(Viewport::new(32, 32), [255, 255, 255, 255]);
++    gfx.consume_events(&[
++        VmEvent::FrameStart { frame: 1 },
++        call(
++            1,
++            "CG",
++            vec![
++                arg(&table, "CG", "ID", Value::Str(b"TX".to_vec())),
++                arg(&table, "CG", "FILE", Value::Str(Vec::new())),
++                arg(&table, "CG", "SX", Value::Int(32)),
++                arg(&table, "CG", "SY", Value::Int(32)),
++            ],
++        ),
++        call(
++            1,
++            "FONT",
++            vec![
++                arg(&table, "FONT", "SX", Value::Int(16)),
++                arg(&table, "FONT", "SY", Value::Int(16)),
++                arg(&table, "FONT", "COLOR", Value::Int(0x00_FF00)),
++            ],
++        ),
++        call(
++            1,
++            "CGACT",
++            vec![
++                arg(&table, "CGACT", "ID", Value::Str(b"TX".to_vec())),
++                arg(&table, "CGACT", "TEXT", Value::Int(1)),
++                arg(&table, "CGACT", "SET", Value::Int(1)),
++                arg(&table, "CGACT", "SETSTR", Value::Str(b"A".to_vec())),
++                arg(&table, "CGACT", "X", Value::Int(0)),
++                arg(&table, "CGACT", "Y", Value::Int(0)),
++            ],
++        ),
++        call(
++            1,
++            "CGACT",
++            vec![
++                arg(&table, "CGACT", "ID", Value::Str(b"TX".to_vec())),
++                arg(&table, "CGACT", "TEXT", Value::Int(1)),
++                arg(&table, "CGACT", "SET", Value::Int(11)),
++                arg(&table, "CGACT", "SETSTR", Value::Str(b"B".to_vec())),
++                arg(&table, "CGACT", "X", Value::Int(16)),
++                arg(&table, "CGACT", "Y", Value::Int(0)),
++            ],
++        ),
++        VmEvent::FrameEnd { frame: 1 },
++    ]);
++    let frame = gfx.frame();
++    assert_eq!(frame.text_draws.len(), 2);
++
++    let soft_out = soft.render_frame(&frame);
++    let gpu_out = gpu.render_frame(&frame).expect("render");
++    assert!(gpu.render_phases().text_gpu_layers > 0, "CGACT outline/shadow text should use GPU path on a blank base");
++    assert_eq!(soft_out.report.text_draws, 2);
++    assert_eq!(gpu_out.report.text_draws, 2);
++    assert_eq!(soft_out.report.text_glyphs, 2);
++    assert_eq!(gpu_out.report.text_glyphs, 2);
++    assert_eq!(
++        comparable_text_diags(&soft_out.report.text_diags),
++        comparable_text_diags(&gpu_out.report.text_diags)
++    );
++    assert_eq!(
++        soft_out.surface.rgba, gpu_out.surface.rgba,
++        "CGACT[TEXT] layer frame must be pixel-identical across backends"
++    );
++}
++
