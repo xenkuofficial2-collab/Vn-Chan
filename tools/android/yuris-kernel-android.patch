@@ -4428,7 +4428,7 @@ diff --git a/crates/yu-engine/src/engine.rs b/crates/yu-engine/src/engine.rs
 diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 --- a/crates/yu-rt/src/text.rs
 +++ b/crates/yu-rt/src/text.rs
-@@ -377,0 +377,21 @@
+@@ -378,0 +378,21 @@
 +    /// Rendering-only frame: carries newly committed glyphs without copying
 +    /// the ever-growing diagnostic byte/flag buffers on every reveal tick.
 +    #[must_use]
@@ -4453,7 +4453,7 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 diff --git a/crates/yu-rt/src/vm.rs b/crates/yu-rt/src/vm.rs
 --- a/crates/yu-rt/src/vm.rs
 +++ b/crates/yu-rt/src/vm.rs
-@@ -1730,0 +1730,5 @@
+@@ -1731,0 +1731,5 @@
 +    /// Rendering-only text delta; omits diagnostic buffers to avoid full-page copies.
 +    pub fn text_frame_incremental(&self, since: usize) -> crate::text::TextFrame {
 +        self.text.text_frame_incremental(since)
