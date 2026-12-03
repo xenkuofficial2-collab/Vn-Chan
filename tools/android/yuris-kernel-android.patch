@@ -5,7 +5,7 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 +        // Bound one skip frame so long dialogue cannot monopolize the render thread.
 +        let mut processed = 0usize;
 +        const MAX_LAYOUT_STEPS_PER_TICK: usize = 48;
-+@@ -565,0 +568,4 @@
+@@ -565,0 +568,4 @@
 +            if processed >= MAX_LAYOUT_STEPS_PER_TICK {
 +                return None;
 +            }
@@ -41,6 +41,8 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 +            }
 +        }
 @@ -1179,0 +1215,17 @@
+
+
 @@ -1301,0 +1354,16 @@
 +    #[test]
 +    fn skip_reveals_long_lines_in_bounded_batches_after_release() {
@@ -77,6 +79,7 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 +        ]);
 +    }
 +
+
 diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
 --- a/crates/yu-font/src/render.rs
 +++ b/crates/yu-font/src/render.rs
