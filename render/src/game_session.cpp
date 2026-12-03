@@ -325,7 +325,7 @@ void GameSession::step() {
     syncRenderer();
     const double stepMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - perfStepStart).count();
     if (stepMs >= 16.7) {
-        std::fprintf(stderr, "[VnChanStepSpike] frame=%llu step_ms=%.3f skipping=%d jumping=%d\\n",
+        std::fprintf(stderr, "[VnChanStepSpike] frame=%llu step_ms=%.3f skipping=%d jumping=%d\n",
                      static_cast<unsigned long long>(game_->player().frame()), stepMs, skipping_ || forceSkip_, jumping_);
     }
 }
