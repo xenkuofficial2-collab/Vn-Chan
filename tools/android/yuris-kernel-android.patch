@@ -4,7 +4,7 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 @@ -560,0 +560,3 @@
 +        // Bound one skip frame so long dialogue cannot monopolize the render thread.
 +        let mut processed = 0usize;
-+        const MAX_LAYOUT_STEPS_PER_TICK: usize = 48;
++        const MAX_LAYOUT_STEPS_PER_TICK: usize = 8;
 @@ -565,0 +568,4 @@
 +            if processed >= MAX_LAYOUT_STEPS_PER_TICK {
 +                return None;
@@ -71,8 +71,8 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 +        let bytes = vec![b'A'; 96];
 +        t.append_text(&bytes);
 +        t.advance_reveal(0, false, true);
-+        assert_eq!(t.reveal_flags, 48);
-+        assert_eq!(t.steps.len(), 48);
++        assert_eq!(t.reveal_flags, 8);
++        assert_eq!(t.steps.len(), 8);
 +        assert!(t.skip_mode);
 +        assert!(!t.line_complete());
 +
