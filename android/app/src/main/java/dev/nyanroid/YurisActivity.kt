@@ -153,18 +153,9 @@ class YurisActivity : Activity(), SurfaceHolder.Callback {
                     // path copied every frame through CPU pixels and a Bitmap.
                     put("backend", "wgpu")
                     put("audio", true)
-                    // The story can request a different face from the title. Enable
-                    // per-glyph fallback and diagnostics while validating this device.
+                    // Keep per-glyph fallback for game-specific font faces.
                     put("font_fallback", true)
-                    // Disable per-glyph diagnostics in normal playback.
-                    // Temporary profiling build: expose slow tick/render frames and
-                    // per-text-draw glyph/composite timing while diagnosing skip hitches.
-                    put("quiet", false)
-                    put("log_level", "verbose")
-                    put("tick_split", true)
-                    put("render_timing", true)
-                    put("p8_timing", true)
-                    put("text_gpu_debug", true)
+                    // Leave profiling and verbose GPU diagnostics disabled during playback.
                 }.toString()
                 val result = NativeHost.nativeInitJson(config)
                 if (!result.startsWith("OK")) throw IllegalStateException(result)
