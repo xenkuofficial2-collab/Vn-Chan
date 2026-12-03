@@ -4386,7 +4386,7 @@ diff --git a/crates/yu-engine/src/engine.rs b/crates/yu-engine/src/engine.rs
              let same = vm.text_layer_id() == self.text_layer_seq.as_slice()
                  && vm.text_page_clear_seq() == self.text_page_seq;
 -            let since = if same { self.text_applied } else { 0 };
--            let frame = vm.text_frame(since);
+-            let frame = vm.text_frame_incremental(since);
 -            self.text_applied = frame.total_steps;
 -            self.text_page_seq = frame.page_clear_seq;
 -            self.text_layer_seq = frame.layer_id.clone();
@@ -4424,3 +4424,71 @@ diff --git a/crates/yu-engine/src/engine.rs b/crates/yu-engine/src/engine.rs
                      // 手动模式(ERIS 正文走 `CGACT[TEXT]`):官方不调用
                      // `FUN_00404914`,没有自动绘制;已提交像素(若有)保留,
                      // **不**清自动层。只清待显示诊断镜像,避免
+
+diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
+--- a/crates/yu-rt/src/text.rs
++++ b/crates/yu-rt/src/text.rs
+@@ -377,0 +377,20 @@
++    /// Rendering-only frame: carries newly committed glyphs without copying
++    /// the ever-growing diagnostic byte/flag buffers on every reveal tick.
++    #[must_use]
++    pub fn text_frame_incremental(&self, since: usize) -> TextFrame {
++        let since = since.min(self.steps.len());
++        TextFrame {
++            layer_id: self.layer_id.clone(),
++            output_mode: self.output_mode,
++            page_clear_seq: self.page_clear_seq,
++            cursor_x: self.cursor_x,
++            cursor_y: self.cursor_y,
++            click: self.click,
++            bytes: Vec::new(),
++            flags: Vec::new(),
++            font: self.font,
++            first_step: since,
++            total_steps: self.steps.len(),
++            steps: self.steps[since..].to_vec(),
++        }
++    }
++
+diff --git a/crates/yu-rt/src/vm.rs b/crates/yu-rt/src/vm.rs
+--- a/crates/yu-rt/src/vm.rs
++++ b/crates/yu-rt/src/vm.rs
+@@ -1730,0 +1730,5 @@
++    /// Rendering-only text delta; omits diagnostic buffers to avoid full-page copies.
++    pub fn text_frame_incremental(&self, since: usize) -> crate::text::TextFrame {
++        self.text.text_frame_incremental(since)
++    }
++
+diff --git a/crates/yu-gfx/src/state.rs b/crates/yu-gfx/src/state.rs
+--- a/crates/yu-gfx/src/state.rs
++++ b/crates/yu-gfx/src/state.rs
+@@ -1204,14 +1204,16 @@
+-        let pending_style = self.style.clone();
+-        let pending_changed = self.text_pending.as_ref().is_none_or(|p| {
+-            p.bytes != frame.bytes
+-                || p.flags.as_deref() != Some(frame.flags.as_slice())
+-                || p.style != pending_style
+-        });
+-        if pending_changed {
+-            self.text_pending = Some(TextPending {
+-                bytes: frame.bytes.clone(),
+-                flags: Some(frame.flags.clone()),
+-                style: pending_style,
+-                frame: self.frame,
+-            });
++        if !frame.flags.is_empty() {
++            let pending_style = self.style.clone();
++            let pending_changed = self.text_pending.as_ref().is_none_or(|p| {
++                p.bytes != frame.bytes
++                    || p.flags.as_deref() != Some(frame.flags.as_slice())
++                    || p.style != pending_style
++            });
++            if pending_changed {
++                self.text_pending = Some(TextPending {
++                    bytes: frame.bytes.clone(),
++                    flags: Some(frame.flags.clone()),
++                    style: pending_style,
++                    frame: self.frame,
++                });
++            }
+         }
