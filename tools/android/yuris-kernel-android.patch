@@ -4379,7 +4379,7 @@ diff --git a/crates/yu-render/wgpu/tests/wgpu.rs b/crates/yu-render/wgpu/tests/w
 diff --git a/crates/yu-engine/src/engine.rs b/crates/yu-engine/src/engine.rs
 --- a/crates/yu-engine/src/engine.rs
 +++ b/crates/yu-engine/src/engine.rs
-@@ -661,13 +661,19 @@
+@@ -1852,13 +1858,19 @@
 -        let text_frame = if vm.text_output_mode() == 1 {
 +        let text_is_auto = vm.text_output_mode() == 1;
 +        let text_frame = if text_is_auto {
@@ -4405,7 +4405,7 @@ diff --git a/crates/yu-engine/src/engine.rs b/crates/yu-engine/src/engine.rs
          } else {
              None
          };
-@@ -704,16 +710,21 @@
+@@ -1945,16 +1951,21 @@
 -            match text_frame {
 -                Some(frame) => {
 +            match (text_is_auto, text_frame) {
@@ -4427,7 +4427,7 @@ diff --git a/crates/yu-engine/src/engine.rs b/crates/yu-engine/src/engine.rs
 diff --git a/crates/yu-gfx/src/state.rs b/crates/yu-gfx/src/state.rs
 --- a/crates/yu-gfx/src/state.rs
 +++ b/crates/yu-gfx/src/state.rs
-@@ -427,7 +427,10 @@
+@@ -1268,7 +1268,10 @@
      /// `VmEvent::Text` 事件镜像收口,避免 ERIS 长篇正文把镜像撑成无界累积。
      pub fn clear_text_pending(&mut self) {
 +        if self.text_pending.is_none() {
