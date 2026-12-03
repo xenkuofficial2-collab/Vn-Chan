@@ -4427,7 +4427,7 @@ diff --git a/crates/yu-engine/src/engine.rs b/crates/yu-engine/src/engine.rs
 diff --git a/crates/yu-gfx/src/state.rs b/crates/yu-gfx/src/state.rs
 --- a/crates/yu-gfx/src/state.rs
 +++ b/crates/yu-gfx/src/state.rs
-@@ -1268,5 +1268,8 @@
+@@ -1266,5 +1266,8 @@
      /// `VmEvent::Text` 事件镜像收口,避免 ERIS 长篇正文把镜像撑成无界累积。
      pub fn clear_text_pending(&mut self) {
 +        if self.text_pending.is_none() {
