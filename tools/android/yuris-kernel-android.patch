@@ -1975,12 +1975,16 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 -    pub draw_count: u32,
 +    pub draw_count: u32,
 +    pub tile_count: u32,
-@@ -399,3 +488,4 @@
+@@ -396,0 +485,3 @@
++    base_key: u64,
++    draw_keys: Vec<yu_gfx::TextDrawKey>,
++    key_bytes: usize,
+@@ -399,3 +491,4 @@
      cache: BTreeMap<LayerId, Entry>,
      atlas: GlyphAtlas,
 +    persistent_glyph_keys: PersistentGlyphKeys,
      clock: u64,
-@@ -469,0 +559,20 @@
+@@ -469,0 +562,20 @@
 +                    wgpu::BindGroupLayoutEntry {
 +                        binding: 4,
 +                        visibility: wgpu::ShaderStages::COMPUTE,
@@ -2001,20 +2005,199 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 +                        },
 +                        count: None,
 +                    },
-@@ -496,3 +606,4 @@
+@@ -496,3 +609,4 @@
              cache: BTreeMap::new(),
              atlas: GlyphAtlas::new(),
 +            persistent_glyph_keys: HashMap::new(),
              clock: 0,
-@@ -527,3 +638,4 @@
+@@ -527,3 +641,4 @@
      pub fn clear(&mut self) {
          self.cache.clear();
 +        self.persistent_glyph_keys.clear();
          // 引擎重启 = 新运行代际:图集里的字形属于上一局的字体/文本,
-@@ -591,1 +703,2 @@
+@@ -534,0 +649,58 @@
++    /// Reuse a cached surface only when its complete draw list is an exact prefix.
++    pub fn cached_prefix(
++        &mut self,
++        layer: &LayerId,
++        base_key: u64,
++        base_id: u64,
++        width: u32,
++        height: u32,
++        draws: &[&yu_gfx::TextDraw],
++    ) -> Option<(Rc<TexRef>, usize)> {
++        let entry = self.cache.get_mut(layer)?;
++        if entry.base_key != base_key
++            || entry.target.id == base_id
++            || entry.target.width != width
++            || entry.target.height != height
++            || entry.draw_keys.len() > draws.len()
++            || !entry.draw_keys.iter().zip(draws).all(|(key, draw)| key.matches_draw(draw))
++        {
++            return None;
++        }
++        self.clock += 1;
++        entry.last_use = self.clock;
++        Some((Rc::clone(&entry.target), entry.draw_keys.len()))
++    }
++
++    /// Record suffix draws that produced no GPU placements (for example missing glyphs).
++    pub fn mark_prefix(
++        &mut self,
++        layer: &LayerId,
++        identity: u64,
++        base_key: u64,
++        draws: &[&yu_gfx::TextDraw],
++        prefix_count: usize,
++    ) -> Option<Rc<TexRef>> {
++        let target = {
++            let entry = self.cache.get_mut(layer)?;
++            if entry.base_key != base_key
++                || entry.draw_keys.len() != prefix_count
++                || prefix_count > draws.len()
++                || !entry.draw_keys.iter().zip(draws).all(|(key, draw)| key.matches_draw(draw))
++            {
++                return None;
++            }
++            for draw in draws.iter().skip(prefix_count) {
++                entry.key_bytes += std::mem::size_of::<yu_gfx::TextDrawKey>() + draw.bytes.len();
++                entry.draw_keys.push(draw.dedup_key());
++            }
++            entry.bytes = (entry.target.width as usize) * (entry.target.height as usize) * 4
++                + entry.key_bytes;
++            self.clock += 1;
++            entry.identity = identity;
++            entry.last_use = self.clock;
++            Rc::clone(&entry.target)
++        };
++        self.evict();
++        Some(target)
++    }
++
+@@ -539,9 +712,12 @@
+-    pub fn build(
+-        &mut self,
+-        ctx: &GpuContext,
+-        surfaces: &mut LayerSurfaces,
+-        layer: &LayerId,
+-        identity: u64,
+-        base: Rc<TexRef>,
+-        placements: &[yu_render_core::GlyphPlacement],
+-    ) -> Result<(Rc<TexRef>, Vec<TextGpuJob>), String> {
++    pub fn build(
++        &mut self,
++        ctx: &GpuContext,
++        surfaces: &mut LayerSurfaces,
++        layer: &LayerId,
++        identity: u64,
++        base_key: u64,
++        base: Rc<TexRef>,
++        draws: &[&yu_gfx::TextDraw],
++        prefix_count: usize,
++        placements: &[yu_render_core::GlyphPlacement],
++    ) -> Result<(Rc<TexRef>, Vec<TextGpuJob>), String> {
+@@ -548,42 +724,55 @@
+-        if placements.is_empty() {
+-            return Err("text.gpu.no_glyphs".to_string());
+-        }
+-        let width = base.width;
+-        let height = base.height;
+-        // 同一层文本逐字变化时复用上一张目标表面(encode 会先整面拷贝基面,
+-        // 再写新字形);否则每显示一个字都 `acquire` 一张层尺寸纹理,
+-        // 一局游戏累积数千张,render 从 ~1ms 涨到几十 ms。
+-        let reused = self
+-            .cache
+-            .get(layer)
+-            .filter(|entry| {
+-                entry.target.width == width
+-                    && entry.target.height == height
+-                    && entry.target.id != base.id
+-            })
+-            .map(|entry| Rc::clone(&entry.target));
+-        let target = match reused {
+-            Some(target) => target,
+-            None => surfaces.acquire(ctx, width, height, "text_gpu")?,
+-        };
+-        // 按图集页分组:同一页的字形进同一个 draw list / compute job。
+-        // 键按 Arc 指针去重:同一字形位图在一帧内以多个 composite pass
+-        // 重复出现,像素哈希每个唯一位图只算一次(不逐 placement 重算)。
+-        let mut by_page: BTreeMap<usize, Vec<GpuDraw>> = BTreeMap::new();
+-        let mut glyph_keys = GlyphKeyCache::with_capacity(placements.len());
+-        for placement in placements {
+-            let key = glyph_keys.key_for(&placement.image);
+-            let (page, ax, ay, glyph_w, glyph_h) = self.atlas.ensure(ctx, key, &placement.image)?;
+-            by_page.entry(page).or_default().push(GpuDraw {
+-                x: placement.x,
+-                y: placement.y,
+-                w: glyph_w,
+-                h: glyph_h,
+-                ax,
+-                ay,
+-                blend: u32::from(placement.blend),
+-                pad: 0,
+-            });
+-        }
+-        let mut jobs = Vec::with_capacity(by_page.len());
+-        let mut copy_base = true;
++        if placements.is_empty() {
++            return Err("text.gpu.no_glyphs".to_string());
++        }
++        self.persistent_glyph_keys.retain(|_, (weak, _)| weak.strong_count() > 0);
++        let width = base.width;
++        let height = base.height;
++        // Preserve the previous target only for an exact append-only draw prefix.
++        let previous = self.cache.remove(layer);
++        let reusable = previous.as_ref().is_some_and(|entry| {
++            entry.target.width == width
++                && entry.target.height == height
++                && entry.target.id != base.id
++        });
++        let incremental = reusable
++            && prefix_count > 0
++            && previous.as_ref().is_some_and(|entry| {
++                entry.base_key == base_key && entry.draw_keys.len() == prefix_count
++            });
++        let (target, mut draw_keys, mut key_bytes) = match previous {
++            Some(entry) if incremental => (
++                Rc::clone(&entry.target),
++                entry.draw_keys,
++                entry.key_bytes,
++            ),
++            Some(entry) if reusable => (Rc::clone(&entry.target), Vec::new(), 0),
++            _ => (surfaces.acquire(ctx, width, height, "text_gpu")?, Vec::new(), 0),
++        };
++        let suffix_start = if incremental { prefix_count } else { 0 };
++        for draw in draws.iter().skip(suffix_start) {
++            key_bytes += std::mem::size_of::<yu_gfx::TextDrawKey>() + draw.bytes.len();
++            draw_keys.push(draw.dedup_key());
++        }
++        // 按图集页分组:同一页的字形进同一个 draw list / compute job。
++        // 键按 Arc 指针去重:同一字形位图在一帧内以多个 composite pass
++        // 重复出现,像素哈希每个唯一位图只算一次(不逐 placement 重算)。
++        let mut by_page: BTreeMap<usize, Vec<GpuDraw>> = BTreeMap::new();
++        let mut glyph_keys = GlyphKeyCache::with_capacity(placements.len());
++        for placement in placements {
++            let key = glyph_keys.key_for(&placement.image, &mut self.persistent_glyph_keys);
++            let (page, ax, ay, glyph_w, glyph_h) = self.atlas.ensure(ctx, key, &placement.image)?;
++            by_page.entry(page).or_default().push(GpuDraw {
++                x: placement.x,
++                y: placement.y,
++                w: glyph_w,
++                h: glyph_h,
++                ax,
++                ay,
++                blend: u32::from(placement.blend),
++                pad: 0,
++            });
++        }
++        let mut jobs = Vec::with_capacity(by_page.len());
++        let mut copy_base = !incremental;
++        let mut first_job = true;
++        let mut draw_bytes_total = 0usize;
+@@ -591,1 +780,2 @@
          for (page, draws) in by_page {
 +            let (tiles, tile_indices) = build_tiles(&draws, width, height);
-@@ -601,3 +714,25 @@
+@@ -601,3 +791,25 @@
              ctx.queue
                  .write_buffer(&draw_buf, 0, bytemuck::cast_slice(&draws));
              let draw_count = draws.len() as u32;
@@ -2040,10 +2223,10 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 +                ctx.queue.write_buffer(&index_buf, 0, bytemuck::cast_slice(&tile_indices));
 +            }
 +            let tile_count = tiles.len() as u32;
-@@ -610,1 +745,1 @@
+@@ -610,1 +822,1 @@
 -                .write_buffer(&count_buf, 0, &draw_count.to_le_bytes());
 +                .write_buffer(&count_buf, 0, &tile_count.to_le_bytes());
-@@ -631,0 +766,8 @@
+@@ -631,0 +843,8 @@
 +                    wgpu::BindGroupEntry {
 +                        binding: 4,
 +                        resource: tile_buf.as_entire_binding(),
@@ -2052,12 +2235,438 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 +                        binding: 5,
 +                        resource: index_buf.as_entire_binding(),
 +                    },
-@@ -637,1 +780,2 @@
-                 draw_count,
+@@ -633,31 +853,32 @@
+-            jobs.push(TextGpuJob {
+-                base: Rc::clone(&base),
+-                target: Rc::clone(&target),
+-                bind_group,
+-                draw_count,
+-                glyphs: if copy_base {
+-                    glyph_keys.unique_len() as u32
+-                } else {
+-                    0
+-                },
+-                copy_base,
+-            });
+-            copy_base = false;
+-        }
+-        let bytes = (width as usize) * (height as usize) * 4 + draw_bytes_total;
+-        self.clock += 1;
+-        self.cache.insert(
+-            layer.clone(),
+-            Entry {
+-                identity,
+-                target: Rc::clone(&target),
+-                bytes,
+-                last_use: self.clock,
+-            },
+-        );
+-        self.evict();
+-        self.total_jobs += jobs.len() as u64;
+-        self.total_glyphs += glyph_keys.unique_len() as u64;
+-        self.total_draws += placements.len() as u64;
+-        Ok((target, jobs))
+-    }
++            jobs.push(TextGpuJob {
++                base: Rc::clone(&base),
++                target: Rc::clone(&target),
++                bind_group,
++                draw_count,
 +                tile_count,
-@@ -715,1 +859,1 @@
++                glyphs: if first_job { glyph_keys.unique_len() as u32 } else { 0 },
++                copy_base,
++            });
++            copy_base = false;
++            first_job = false;
++        }
++        let bytes = (width as usize) * (height as usize) * 4 + draw_bytes_total + key_bytes;
++        self.clock += 1;
++        self.cache.insert(
++            layer.clone(),
++            Entry {
++                identity,
++                base_key,
++                target: Rc::clone(&target),
++                draw_keys,
++                key_bytes,
++                bytes,
++                last_use: self.clock,
++            },
++        );
++        self.evict();
++        self.total_jobs += jobs.len() as u64;
++        self.total_glyphs += glyph_keys.unique_len() as u64;
++        self.total_draws += placements.len() as u64;
++        Ok((target, jobs))
++    }
+@@ -715,1 +936,1 @@
 -            pass.dispatch_workgroups(1, 1, 1);
 +            pass.dispatch_workgroups(job.tile_count, 1, 1);
+diff --git a/crates/yu-render/wgpu/src/plan.rs b/crates/yu-render/wgpu/src/plan.rs
+--- a/crates/yu-render/wgpu/src/plan.rs
++++ b/crates/yu-render/wgpu/src/plan.rs
+@@ -3711,155 +3711,206 @@
+-        if let Some(gpu_text) = text_gpu.as_mut() {
+-            if !has_image_glyph && layout.is_none() && raw.is_identity() && !draws.is_empty() {
+-                let mut placements: Vec<yu_render_core::GlyphPlacement> = Vec::new();
+-                let mut collected = true;
+-                let mut gpu_glyphs = 0u32;
+-                let mut gpu_missing = 0usize;
+-                for draw in draws {
+-                    // 缺字形按 CPU 路径同口径跳过(只记 missing),不整体失败:
+-                    // 整层回退到 CPU 合成会同步读回整层像素(实测 25~30ms)。
+-                    match text.collect_glyphs_skipping_missing(draw) {
+-                        Ok((mut items, missing)) => {
+-                            gpu_missing = gpu_missing.saturating_add(missing);
+-                            let passes = draw.composite_passes().max(1) as usize;
+-                            gpu_glyphs = gpu_glyphs.saturating_add((items.len() / passes) as u32);
+-                            placements.append(&mut items);
+-                        }
+-                        Err(reason) => {
+-                            if tuning.text_gpu_debug {
+-                                log::warn!(
+-                                    target: "yu-render",
+-                                    "[text-gpu] collect failed layer={} err={reason} \
+-                                     bytes={} set={:?} bno={:?} font_no={:?}",
+-                                    id.display(),
+-                                    String::from_utf8_lossy(&draw.bytes),
+-                                    draw.set,
+-                                    draw.bno,
+-                                    draw.style.font_no
+-                                );
+-                            }
+-                            collected = false;
+-                            break;
+-                        }
+-                    }
+-                }
+-                if gpu_missing > 0 {
+-                    merge_text_stats(
+-                        acc,
+-                        yu_render_core::TextPaintStats {
+-                            missing: gpu_missing,
+-                            ..yu_render_core::TextPaintStats::default()
+-                        },
+-                    );
+-                }
+-                if collected && !placements.is_empty() {
+-                    let identity = text_gpu_identity(revision, signature, raw.hash, base_key);
+-                    if let Some(target) = gpu_text.cached(&id, identity) {
+-                        merge_text_stats(
+-                            acc,
+-                            yu_render_core::TextPaintStats {
+-                                draws: draws.len(),
+-                                glyphs: gpu_glyphs as usize,
+-                                ..yu_render_core::TextPaintStats::default()
+-                            },
+-                        );
+-                        gpu_stats.cached += 1;
+-                        let content = finish_content(
+-                            surfaces,
+-                            target,
+-                            dims.0,
+-                            dims.1,
+-                            raw.display,
+-                            Some(raw.bilinear),
+-                        );
+-                        surfaces.set_text_content(&id, content.clone(), raw.clone());
+-                        surfaces.note_text_baked(&id, revision, signature, raw.hash);
+-                        contents.insert(id.clone(), content);
+-                        continue;
+-                    }
+-                    match gpu_text.build(
+-                        ctx,
+-                        surfaces,
+-                        &id,
+-                        identity,
+-                        Rc::clone(&raw.tex),
+-                        &placements,
+-                    ) {
+-                        Ok((target, jobs)) => {
+-                            merge_text_stats(
+-                                acc,
+-                                yu_render_core::TextPaintStats {
+-                                    draws: draws.len(),
+-                                    glyphs: gpu_glyphs as usize,
+-                                    ..yu_render_core::TextPaintStats::default()
+-                                },
+-                            );
+-                            gpu_stats.layers += 1;
+-                            for job in jobs {
+-                                gpu_stats.glyphs += u64::from(job.glyphs);
+-                                gpu_stats.draws += u64::from(job.draw_count);
+-                                text_jobs.push(job);
+-                            }
+-                            let content = finish_content(
+-                                surfaces,
+-                                target,
+-                                dims.0,
+-                                dims.1,
+-                                raw.display,
+-                                Some(raw.bilinear),
+-                            );
+-                            surfaces.set_text_content(&id, content.clone(), raw.clone());
+-                            surfaces.note_text_baked(&id, revision, signature, raw.hash);
+-                            contents.insert(id.clone(), content);
+-                            continue;
+-                        }
+-                        Err(reason) => {
+-                            // 回退到 CPU 文本合成 = 一次**同步**整层读回
+-                            // (`content_cpu` → `read_back` → `read_now`),
+-                            // 实测可达 25~30ms/帧。这里把原因留痕:回退本身
+-                            // 是允许的(能力不足时必须回退),但静默回退会让
+-                            // 「GPU 文本没生效」无从归因。
+-                            if tuning.text_gpu_debug {
+-                                log::warn!(
+-                                    target: "yu-render",
+-                                    "[text-gpu] fallback layer={} reason={reason} \
+-                                     draws={} glyphs={} raw={}x{}",
+-                                    id.display(),
+-                                    draws.len(),
+-                                    gpu_glyphs,
+-                                    raw.width,
+-                                    raw.height
+-                                );
+-                            }
+-                            gpu_stats.fallback += 1;
+-                        }
+-                    }
+-                } else {
+-                    if tuning.text_gpu_debug {
+-                        let why = if has_image_glyph {
+-                            "image_glyph"
+-                        } else if layout.is_some() {
+-                            "layout"
+-                        } else if !raw.is_identity() {
+-                            "raw_not_identity"
+-                        } else if draws.is_empty() {
+-                            "no_draws"
+-                        } else if !collected {
+-                            "collect_failed"
+-                        } else {
+-                            "no_placements"
+-                        };
+-                        log::warn!(
+-                            target: "yu-render",
+-                            "[text-gpu] skip layer={} reason={why} \
+-                             draws={} glyphs={} raw={}x{}",
+-                            id.display(),
+-                            draws.len(),
+-                            gpu_glyphs,
+-                            raw.width,
+-                            raw.height
+-                        );
+-                    }
+-                    gpu_stats.fallback += 1;
+-                }
+-            }
+-        }
++        if let Some(gpu_text) = text_gpu.as_mut() {
++            if !has_image_glyph && layout.is_none() && raw.is_identity() && !draws.is_empty() {
++                let identity = text_gpu_identity(revision, signature, raw.hash, base_key);
++                if let Some(target) = gpu_text.cached(&id, identity) {
++                    merge_text_stats(
++                        acc,
++                        yu_render_core::TextPaintStats {
++                            draws: draws.len(),
++                            glyphs: draws.len(),
++                            ..yu_render_core::TextPaintStats::default()
++                        },
++                    );
++                    gpu_stats.cached += 1;
++                    let content = finish_content(
++                        surfaces,
++                        target,
++                        dims.0,
++                        dims.1,
++                        raw.display,
++                        Some(raw.bilinear),
++                    );
++                    surfaces.set_text_content(&id, content.clone(), raw.clone());
++                    surfaces.note_text_baked(&id, revision, signature, raw.hash);
++                    contents.insert(id.clone(), content);
++                    continue;
++                }
++                let mut prefix_count = 0usize;
++                if let Some((target, count)) = gpu_text.cached_prefix(
++                    &id,
++                    base_key,
++                    raw.tex.id,
++                    dims.0,
++                    dims.1,
++                    &draws,
++                ) {
++                    prefix_count = count;
++                    if count == draws.len() {
++                        let target = gpu_text
++                            .mark_prefix(&id, identity, base_key, &draws, count)
++                            .unwrap_or(target);
++                        merge_text_stats(
++                            acc,
++                            yu_render_core::TextPaintStats {
++                                draws: draws.len(),
++                                glyphs: draws.len(),
++                                ..yu_render_core::TextPaintStats::default()
++                            },
++                        );
++                        gpu_stats.cached += 1;
++                        let content = finish_content(
++                            surfaces,
++                            target,
++                            dims.0,
++                            dims.1,
++                            raw.display,
++                            Some(raw.bilinear),
++                        );
++                        surfaces.set_text_content(&id, content.clone(), raw.clone());
++                        surfaces.note_text_baked(&id, revision, signature, raw.hash);
++                        contents.insert(id.clone(), content);
++                        continue;
++                    }
++                }
++                let mut placements: Vec<yu_render_core::GlyphPlacement> = Vec::new();
++                let mut collected = true;
++                let mut gpu_glyphs = 0u32;
++                let mut gpu_missing = 0usize;
++                for draw in draws.iter().skip(prefix_count) {
++                    // 缺字形按 CPU 路径同口径跳过(只记 missing),不整体失败:
++                    // 整层回退到 CPU 合成会同步读回整层像素(实测 25~30ms)。
++                    match text.collect_glyphs_skipping_missing(draw) {
++                        Ok((mut items, missing)) => {
++                            gpu_missing = gpu_missing.saturating_add(missing);
++                            let passes = draw.composite_passes().max(1) as usize;
++                            gpu_glyphs = gpu_glyphs.saturating_add((items.len() / passes) as u32);
++                            placements.append(&mut items);
++                        }
++                        Err(reason) => {
++                            if tuning.text_gpu_debug {
++                                log::warn!(
++                                    target: "yu-render",
++                                    "[text-gpu] collect failed layer={} err={reason} \
++                                     bytes={} set={:?} bno={:?} font_no={:?}",
++                                    id.display(),
++                                    String::from_utf8_lossy(&draw.bytes),
++                                    draw.set,
++                                    draw.bno,
++                                    draw.style.font_no
++                                );
++                            }
++                            collected = false;
++                            break;
++                        }
++                    }
++                }
++                if gpu_missing > 0 {
++                    merge_text_stats(
++                        acc,
++                        yu_render_core::TextPaintStats {
++                            missing: gpu_missing,
++                            ..yu_render_core::TextPaintStats::default()
++                        },
++                    );
++                }
++                if collected && !placements.is_empty() {
++                    match gpu_text.build(
++                        ctx,
++                        surfaces,
++                        &id,
++                        identity,
++                        base_key,
++                        Rc::clone(&raw.tex),
++                        &draws,
++                        prefix_count,
++                        &placements,
++                    ) {
++                        Ok((target, jobs)) => {
++                            merge_text_stats(
++                                acc,
++                                yu_render_core::TextPaintStats {
++                                    draws: draws.len(),
++                                    glyphs: gpu_glyphs as usize,
++                                    ..yu_render_core::TextPaintStats::default()
++                                },
++                            );
++                            gpu_stats.layers += 1;
++                            for job in jobs {
++                                gpu_stats.glyphs += u64::from(job.glyphs);
++                                gpu_stats.draws += u64::from(job.draw_count);
++                                text_jobs.push(job);
++                            }
++                            let content = finish_content(
++                                surfaces,
++                                target,
++                                dims.0,
++                                dims.1,
++                                raw.display,
++                                Some(raw.bilinear),
++                            );
++                            surfaces.set_text_content(&id, content.clone(), raw.clone());
++                            surfaces.note_text_baked(&id, revision, signature, raw.hash);
++                            contents.insert(id.clone(), content);
++                            continue;
++                        }
++                        Err(reason) => {
++                            // 回退到 CPU 文本合成 = 一次同步整层读回(25-30ms)。
++                            if tuning.text_gpu_debug {
++                                log::warn!(
++                                    target: "yu-render",
++                                    "[text-gpu] fallback layer={} reason={reason} \
++                                     draws={} glyphs={} raw={}x{}",
++                                    id.display(),
++                                    draws.len(),
++                                    gpu_glyphs,
++                                    raw.width,
++                                    raw.height
++                                );
++                            }
++                            gpu_stats.fallback += 1;
++                        }
++                    }
++                } else if collected && prefix_count > 0 {
++                    if let Some(target) =
++                        gpu_text.mark_prefix(&id, identity, base_key, &draws, prefix_count)
++                    {
++                        merge_text_stats(
++                            acc,
++                            yu_render_core::TextPaintStats {
++                                draws: draws.len(),
++                                glyphs: gpu_glyphs as usize,
++                                ..yu_render_core::TextPaintStats::default()
++                            },
++                        );
++                        gpu_stats.cached += 1;
++                        let content = finish_content(
++                            surfaces,
++                            target,
++                            dims.0,
++                            dims.1,
++                            raw.display,
++                            Some(raw.bilinear),
++                        );
++                        surfaces.set_text_content(&id, content.clone(), raw.clone());
++                        surfaces.note_text_baked(&id, revision, signature, raw.hash);
++                        contents.insert(id.clone(), content);
++                        continue;
++                    }
++                    gpu_stats.fallback += 1;
++                } else {
++                    if tuning.text_gpu_debug {
++                        let why = if collected { "no_placements" } else { "collect_failed" };
++                        log::warn!(
++                            target: "yu-render",
++                            "[text-gpu] skip layer={} reason={why} \
++                             draws={} glyphs={} raw={}x{}",
++                            id.display(),
++                            draws.len(),
++                            gpu_glyphs,
++                            raw.width,
++                            raw.height
++                        );
++                    }
++                    gpu_stats.fallback += 1;
++                }
++            }
++        }
 diff --git a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl b/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
 --- a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
 +++ b/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
