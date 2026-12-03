@@ -40,7 +40,13 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 +                }
 +            }
 +        }
-@@ -1179,0 +1215,17 @@
+@@ -991,1 +1027,4 @@
+-        t.advance_reveal(1_000_000, false, true);
++        t.advance_reveal(1_000_000, false, true);
++        while !t.line_complete() {
++            t.advance_reveal(1_000_000, false, false);
++        }
+@@ -1179,0 +1218,17 @@
 +    #[test]
 +    fn ascii_words_wrap_before_the_word_instead_of_splitting_it() {
 +        let mut t = with_window(70, 600);
@@ -58,7 +64,7 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 +        ]);
 +    }
 +
-@@ -1301,0 +1354,18 @@
+@@ -1301,0 +1357,18 @@
 +    #[test]
 +    fn skip_reveals_long_lines_in_bounded_batches_after_release() {
 +        let mut t = with_window(2_000, 600);
