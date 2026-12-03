@@ -1979,7 +1979,7 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 @@ -35,1 +35,1 @@
 -use std::sync::Arc;
 +use std::sync::{Arc, Weak};
-@@ -96,6 +96,7 @@
+@@ -96,4 +96,6 @@
  struct GlyphKeyCache {
      by_ptr: HashMap<usize, GlyphAtlasKey>,
      unique: BTreeSet<GlyphAtlasKey>,
@@ -2024,7 +2024,7 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
          self.cache.clear();
 +        self.persistent_glyph_keys.clear();
          // 引擎重启 = 新运行代际:图集里的字形属于上一局的字体/文本,
-@@ -553,6 +567,7 @@
+@@ -553,3 +567,4 @@
          if placements.is_empty() {
              return Err("text.gpu.no_glyphs".to_string());
          }
