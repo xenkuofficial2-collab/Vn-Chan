@@ -1862,7 +1862,40 @@ diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
 diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/text_gpu.rs
 --- a/crates/yu-render/wgpu/src/text_gpu.rs
 +++ b/crates/yu-render/wgpu/src/text_gpu.rs
-@@ -378,0 +378,75 @@
+@@ -35,1 +35,1 @@
+-use std::sync::Arc;
++use std::sync::{Arc, Weak};
+@@ -96,4 +96,6 @@
+ struct GlyphKeyCache {
+     by_ptr: HashMap<usize, GlyphAtlasKey>,
+     unique: BTreeSet<GlyphAtlasKey>,
+ }
++
++type PersistentGlyphKeys = HashMap<usize, (Weak<yu_font::GlyphImage>, GlyphAtlasKey)>;
+@@ -108,9 +110,20 @@
+-    fn key_for(&mut self, image: &Arc<yu_font::GlyphImage>) -> GlyphAtlasKey {
++    fn key_for(
++        &mut self,
++        image: &Arc<yu_font::GlyphImage>,
++        persistent: &mut PersistentGlyphKeys,
++    ) -> GlyphAtlasKey {
+         let ptr = Arc::as_ptr(image) as usize;
+         if let Some(key) = self.by_ptr.get(&ptr) {
+             return *key;
+         }
+-        let key = GlyphAtlasKey::of(image);
++        let key = match persistent.get(&ptr) {
++            Some((weak, key)) if weak.upgrade().is_some_and(|cached| Arc::ptr_eq(&cached, image)) => *key,
++            _ => {
++                let key = GlyphAtlasKey::of(image);
++                persistent.insert(ptr, (Arc::downgrade(image), key));
++                key
++            }
++        };
+         self.by_ptr.insert(ptr, key);
+         self.unique.insert(key);
+         key
+@@ -378,0 +391,75 @@
 +
 +const TEXT_TILE_SIZE: u32 = 8;
 +
@@ -1938,11 +1971,16 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 +        assert_eq!((tiles[0].x, tiles[0].y), (0, 0));
 +    }
 +}
-@@ -387,1 +462,2 @@
+@@ -387,1 +475,2 @@
 -    pub draw_count: u32,
 +    pub draw_count: u32,
 +    pub tile_count: u32,
-@@ -469,0 +545,20 @@
+@@ -399,3 +488,4 @@
+     cache: BTreeMap<LayerId, Entry>,
+     atlas: GlyphAtlas,
++    persistent_glyph_keys: PersistentGlyphKeys,
+     clock: u64,
+@@ -469,0 +559,20 @@
 +                    wgpu::BindGroupLayoutEntry {
 +                        binding: 4,
 +                        visibility: wgpu::ShaderStages::COMPUTE,
@@ -1963,10 +2001,20 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 +                        },
 +                        count: None,
 +                    },
-@@ -591,1 +686,2 @@
+@@ -496,3 +606,4 @@
+             cache: BTreeMap::new(),
+             atlas: GlyphAtlas::new(),
++            persistent_glyph_keys: HashMap::new(),
+             clock: 0,
+@@ -527,3 +638,4 @@
+     pub fn clear(&mut self) {
+         self.cache.clear();
++        self.persistent_glyph_keys.clear();
+         // 引擎重启 = 新运行代际:图集里的字形属于上一局的字体/文本,
+@@ -591,1 +703,2 @@
          for (page, draws) in by_page {
 +            let (tiles, tile_indices) = build_tiles(&draws, width, height);
-@@ -601,3 +697,25 @@
+@@ -601,3 +714,25 @@
              ctx.queue
                  .write_buffer(&draw_buf, 0, bytemuck::cast_slice(&draws));
              let draw_count = draws.len() as u32;
@@ -1992,10 +2040,10 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 +                ctx.queue.write_buffer(&index_buf, 0, bytemuck::cast_slice(&tile_indices));
 +            }
 +            let tile_count = tiles.len() as u32;
-@@ -610,1 +728,1 @@
+@@ -610,1 +745,1 @@
 -                .write_buffer(&count_buf, 0, &draw_count.to_le_bytes());
 +                .write_buffer(&count_buf, 0, &tile_count.to_le_bytes());
-@@ -631,0 +750,8 @@
+@@ -631,0 +766,8 @@
 +                    wgpu::BindGroupEntry {
 +                        binding: 4,
 +                        resource: tile_buf.as_entire_binding(),
@@ -2004,68 +2052,12 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 +                        binding: 5,
 +                        resource: index_buf.as_entire_binding(),
 +                    },
-@@ -637,1 +763,2 @@
+@@ -637,1 +780,2 @@
                  draw_count,
 +                tile_count,
-@@ -715,1 +841,1 @@
+@@ -715,1 +859,1 @@
 -            pass.dispatch_workgroups(1, 1, 1);
 +            pass.dispatch_workgroups(job.tile_count, 1, 1);
-@@ -35,1 +35,1 @@
--use std::sync::Arc;
-+use std::sync::{Arc, Weak};
-@@ -96,4 +96,6 @@
- struct GlyphKeyCache {
-     by_ptr: HashMap<usize, GlyphAtlasKey>,
-     unique: BTreeSet<GlyphAtlasKey>,
- }
-+
-+type PersistentGlyphKeys = HashMap<usize, (Weak<yu_font::GlyphImage>, GlyphAtlasKey)>;
-@@ -108,9 +109,20 @@
--    fn key_for(&mut self, image: &Arc<yu_font::GlyphImage>) -> GlyphAtlasKey {
-+    fn key_for(
-+        &mut self,
-+        image: &Arc<yu_font::GlyphImage>,
-+        persistent: &mut PersistentGlyphKeys,
-+    ) -> GlyphAtlasKey {
-         let ptr = Arc::as_ptr(image) as usize;
-         if let Some(key) = self.by_ptr.get(&ptr) {
-             return *key;
-         }
--        let key = GlyphAtlasKey::of(image);
-+        let key = match persistent.get(&ptr) {
-+            Some((weak, key)) if weak.upgrade().is_some_and(|cached| Arc::ptr_eq(&cached, image)) => *key,
-+            _ => {
-+                let key = GlyphAtlasKey::of(image);
-+                persistent.insert(ptr, (Arc::downgrade(image), key));
-+                key
-+            }
-+        };
-         self.by_ptr.insert(ptr, key);
-         self.unique.insert(key);
-         key
-@@ -399,3 +410,4 @@
-     cache: BTreeMap<LayerId, Entry>,
-     atlas: GlyphAtlas,
-+    persistent_glyph_keys: PersistentGlyphKeys,
-     clock: u64,
-@@ -496,3 +508,4 @@
-             cache: BTreeMap::new(),
-             atlas: GlyphAtlas::new(),
-+            persistent_glyph_keys: HashMap::new(),
-             clock: 0,
-@@ -527,3 +540,4 @@
-     pub fn clear(&mut self) {
-         self.cache.clear();
-+        self.persistent_glyph_keys.clear();
-         // 引擎重启 = 新运行代际:图集里的字形属于上一局的字体/文本,
-@@ -553,3 +567,4 @@
-         if placements.is_empty() {
-             return Err("text.gpu.no_glyphs".to_string());
-         }
-+        self.persistent_glyph_keys.retain(|_, (weak, _)| weak.strong_count() > 0);
-@@ -582,1 +597,1 @@
--            let key = glyph_keys.key_for(&placement.image);
-+            let key = glyph_keys.key_for(&placement.image, &mut self.persistent_glyph_keys);
 diff --git a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl b/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
 --- a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
 +++ b/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
