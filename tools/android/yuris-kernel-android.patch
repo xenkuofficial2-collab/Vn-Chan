@@ -1862,7 +1862,7 @@ diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
 diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/text_gpu.rs
 --- a/crates/yu-render/wgpu/src/text_gpu.rs
 +++ b/crates/yu-render/wgpu/src/text_gpu.rs
-@@ -1,754 +1,1001 @@
+@@ -1,753 +1,1000 @@
 -//! GPU 文本 pass:把 `CGACT[TEXT]` 字形直接写进图层常驻表面(compute)。
 -//!
 -//! # 为什么
@@ -2616,7 +2616,6 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 -        assert_eq!(cache.unique_len(), 2);
 -    }
 -}
--
 +//! GPU 文本 pass:把 `CGACT[TEXT]` 字形直接写进图层常驻表面(compute)。
 +//!
 +//! # 为什么
@@ -3617,7 +3616,6 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 +        assert_eq!(cache.unique_len(), 2);
 +    }
 +}
-+
 diff --git a/crates/yu-render/wgpu/src/plan.rs b/crates/yu-render/wgpu/src/plan.rs
 --- a/crates/yu-render/wgpu/src/plan.rs
 +++ b/crates/yu-render/wgpu/src/plan.rs
