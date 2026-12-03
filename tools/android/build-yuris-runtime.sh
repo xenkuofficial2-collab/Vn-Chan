@@ -58,7 +58,7 @@ if [[ "${YURIS_RUN_FONT_TESTS:-1}" == "1" ]]; then
   (
     cd "$WORK"
     cargo test --locked -p yu-font -p yu-rt --lib
-    cargo test --locked -p yu-backend-wgpu --test wgpu text_layout_frames_match_soft_exactly
+    cargo test --locked -p yu-backend-wgpu --test wgpu text
   )
 fi
 
