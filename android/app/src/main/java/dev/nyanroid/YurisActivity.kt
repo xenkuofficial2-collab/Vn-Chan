@@ -157,7 +157,14 @@ class YurisActivity : Activity(), SurfaceHolder.Callback {
                     // per-glyph fallback and diagnostics while validating this device.
                     put("font_fallback", true)
                     // Disable per-glyph diagnostics in normal playback.
-                    put("log_level", "warn")
+                    // Temporary profiling build: expose slow tick/render frames and
+                    // per-text-draw glyph/composite timing while diagnosing skip hitches.
+                    put("quiet", false)
+                    put("log_level", "verbose")
+                    put("tick_split", true)
+                    put("render_timing", true)
+                    put("p8_timing", true)
+                    put("text_gpu_debug", true)
                 }.toString()
                 val result = NativeHost.nativeInitJson(config)
                 if (!result.startsWith("OK")) throw IllegalStateException(result)
