@@ -2553,6 +2553,12 @@ void StageRenderer::drawGlyphs(const std::vector<LaidGlyph>& glyphs, size_t coun
             drawUserGlyph(*ug, lg.x, lg.y, lg.size * viewScale_, alpha);
             continue;
         }
+        // A glyph beyond the wipe head is not visible yet. Do this before asking the CPU
+        // atlas to build its outline/shadow mask; otherwise the first wipe frame eagerly
+        // rasterises every hidden glyph and can stall even though none of them is drawn.
+        const bool wiped = wipeOn_ && lg.wipe >= 0;
+        if (wiped && wipeAlpha(lg.wipe) <= 0.0f) continue;
+
         // The edge first: looking up the glyph may clear a full atlas, so it is fetched again then.
         // Glyph and edge are both made at the game's pixel size and scaled with the screen, as the
         // engine draws its text images at that size (FreeType's cache at the layout size: LSG
@@ -2573,7 +2579,6 @@ void StageRenderer::drawGlyphs(const std::vector<LaidGlyph>& glyphs, size_t coun
         shearY_ = baseY;
         float d = std::max(1.0f, viewScale_);
         // Under a wipe reveal the opacity runs across the glyph with the wipe's ramp.
-        const bool wiped = wipeOn_ && lg.wipe >= 0;
         auto emitUV = [&](const Rect& q, const Glyph& t, uint32_t color) {
             if (!wiped) {
                 quad(Mode::Glyph, cur_->texture(), q, t.u0, t.v0, t.u1, t.v1, color, alpha);
@@ -2582,7 +2587,6 @@ void StageRenderer::drawGlyphs(const std::vector<LaidGlyph>& glyphs, size_t coun
             float l = wipeAlpha(lg.wipe + (q.x - lg.x)), rr = wipeAlpha(lg.wipe + (q.x + q.w - lg.x));
             quadLR(Mode::Glyph, cur_->texture(), q, t.u0, t.v0, t.u1, t.v1, color, alpha * l, alpha * rr);
         };
-        if (wiped && wipeAlpha(lg.wipe) <= 0.0f) continue;
         if (edged) {
             // The engine's edge in the layout's edge colour (FontAtlas::edge), worked out at the
             // game's pixel size and scaled with the screen.
@@ -3327,7 +3331,10 @@ void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, i
     setFrameScissor();
     if (!storyHidden_) {
         drawQuads(overlay);
+        const auto perfUiStart = std::chrono::steady_clock::now();
         drawUi(stage, frame);
+        perfUiNanoseconds_ = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - perfUiStart).count());
         drawScreenWipe(overlay, frame, vw, vh);
     }
     if (top) drawQuads(*top);
@@ -3346,21 +3353,31 @@ void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, i
         haveLastFrame_ = true;
         lastFrameAt_ = frame;
     }
-    // Low-frequency native diagnostics: no per-glyph logging or synchronous GPU queries.
-    if (frame % 120 == 0) {
-        uint64_t hits = 0, misses = 0, edgeNs = 0, uploads = 0, uploadBytes = 0, rollovers = 0;
-        auto collect = [&](FontAtlas* a) { if (!a) return; const auto p = a->perfStats(); hits += p.edgeHits; misses += p.edgeMisses; edgeNs += p.edgeNanoseconds; uploads += p.uploadCalls; uploadBytes += p.uploadBytes; rollovers += p.rollovers; a->resetPerfStats(); };
-        collect(font_.get());
-        for (auto& [key, atlas] : fonts_) collect(atlas.get());
-        const double frameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - perfFrameStart).count();
-        std::fprintf(stderr, "[VnChanPerf] frame=%llu render_ms=%.3f glyph_quads=%llu glyph_flushes=%llu glyph_vertices=%llu edge_hits=%llu edge_misses=%llu edge_ms=%.3f atlas_uploads=%llu atlas_upload_kib=%llu atlas_rollovers=%llu\\n",
-                     static_cast<unsigned long long>(frame), frameMs, static_cast<unsigned long long>(perfGlyphQuads_),
-                     static_cast<unsigned long long>(perfGlyphFlushes_), static_cast<unsigned long long>(perfGlyphVertices_),
-                     static_cast<unsigned long long>(hits), static_cast<unsigned long long>(misses), edgeNs / 1e6,
+    // Per-frame text diagnostics: report only slow frames or expensive edge generation.
+    // This catches the one-frame stall caused by revealing many previously unseen glyphs at once.
+    uint64_t hits = 0, misses = 0, edgeNs = 0, uploads = 0, uploadBytes = 0, rollovers = 0;
+    auto collect = [&](FontAtlas* a) {
+        if (!a) return;
+        const auto p = a->perfStats();
+        hits += p.edgeHits; misses += p.edgeMisses; edgeNs += p.edgeNanoseconds;
+        uploads += p.uploadCalls; uploadBytes += p.uploadBytes; rollovers += p.rollovers;
+        a->resetPerfStats();
+    };
+    collect(font_.get());
+    for (auto& [key, atlas] : fonts_) collect(atlas.get());
+    const double frameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - perfFrameStart).count();
+    const double edgeMs = edgeNs / 1e6;
+    const double uiMs = perfUiNanoseconds_ / 1e6;
+    if (frameMs >= 16.7 || edgeMs >= 2.0 || uiMs >= 8.0 || rollovers != 0) {
+        std::fprintf(stderr,
+                     "[VnChanPerfSpike] frame=%llu render_ms=%.3f ui_ms=%.3f edge_ms=%.3f edge_hits=%llu edge_misses=%llu atlas_uploads=%llu atlas_upload_kib=%llu atlas_rollovers=%llu glyph_quads=%llu glyph_flushes=%llu glyph_vertices=%llu\\n",
+                     static_cast<unsigned long long>(frame), frameMs, uiMs, edgeMs,
+                     static_cast<unsigned long long>(hits), static_cast<unsigned long long>(misses),
                      static_cast<unsigned long long>(uploads), static_cast<unsigned long long>(uploadBytes / 1024),
-                     static_cast<unsigned long long>(rollovers));
-        perfGlyphQuads_ = perfGlyphFlushes_ = perfGlyphVertices_ = 0;
+                     static_cast<unsigned long long>(rollovers), static_cast<unsigned long long>(perfGlyphQuads_),
+                     static_cast<unsigned long long>(perfGlyphFlushes_), static_cast<unsigned long long>(perfGlyphVertices_));
     }
+    if (frame % 120 == 0) perfGlyphQuads_ = perfGlyphFlushes_ = perfGlyphVertices_ = 0;
 }
 
 void StageRenderer::renderMovie(const uint8_t* rgba, int w, int h, bool changed, int width, int height, GLuint target) {
