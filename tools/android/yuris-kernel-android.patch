@@ -58,7 +58,6 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 +        ]);
 +    }
 +
-
 @@ -1301,0 +1354,18 @@
 +    #[test]
 +    fn skip_reveals_long_lines_in_bounded_batches_after_release() {
@@ -78,7 +77,6 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 +        assert!(!t.skip_mode);
 +    }
 +
-
 diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
 --- a/crates/yu-font/src/render.rs
 +++ b/crates/yu-font/src/render.rs
