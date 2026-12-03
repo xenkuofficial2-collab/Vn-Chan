@@ -4,6 +4,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TEXT_BASE_PATCH="$ROOT/tools/android/yuris-kernel-text-base.patch"
 PIN="70adf3a455c95bcc6cbc566621e1cef37bb75d04"
 URL="https://github.com/NotFaceGUI/yuris-kernel.git"
 WORK="${YURIS_BUILD_WORKDIR:-${TMPDIR:-/tmp}/nyanroid-yuris-kernel-$PIN}"
@@ -44,6 +45,11 @@ if ! git -C "$WORK" apply --unidiff-zero --check "$ROOT/tools/android/yuris-kern
   exit 1
 fi
 git -C "$WORK" apply --unidiff-zero "$ROOT/tools/android/yuris-kernel-android.patch"
+if ! git -C "$WORK" apply --unidiff-zero --check "$TEXT_BASE_PATCH"; then
+  echo "error: tools/android/yuris-kernel-text-base.patch does not apply after the main YU-RIS patch" >&2
+  exit 1
+fi
+git -C "$WORK" apply --unidiff-zero "$TEXT_BASE_PATCH"
 
 # Run the font, bounded dialogue-reveal, and WGPU text parity regressions on
 # the host before the slower Android cross-build. The WGPU test verifies both
