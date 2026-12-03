@@ -1,7 +1,16 @@
 diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 --- a/crates/yu-rt/src/text.rs
 +++ b/crates/yu-rt/src/text.rs
-@@ -729,0 +729,29 @@
+@@ -560,0 +560,3 @@
++        // Bound one skip frame so long dialogue cannot monopolize the render thread.
++        let mut processed = 0usize;
++        const MAX_LAYOUT_STEPS_PER_TICK: usize = 48;
++@@ -565,0 +568,4 @@
++            if processed >= MAX_LAYOUT_STEPS_PER_TICK {
++                return None;
++            }
++            processed += 1;
+@@ -729,0 +736,29 @@
 +        // Check a word once, at its first character. Scanning backward and
 +        // forward for every glyph made long English runs quadratic on skip.
 +        if self.flags[idx] == flag::HALF {
@@ -31,7 +40,26 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 +                }
 +            }
 +        }
-@@ -1179,0 +1179,17 @@
+@@ -1179,0 +1215,17 @@
+@@ -1301,0 +1354,16 @@
++    #[test]
++    fn skip_reveals_long_lines_in_bounded_batches_after_release() {
++        let mut t = with_window(2_000, 600);
++        let bytes = vec![b'A'; 96];
++        t.append_text(&bytes);
++        t.advance_reveal(0, false, true);
++        assert_eq!(t.reveal_flags, 48);
++        assert_eq!(t.steps.len(), 48);
++        assert!(t.skip_mode);
++        assert!(!t.line_complete());
++
++        // Releasing the button does not cancel an already-started skip.
++        t.advance_reveal(16, false, false);
++        assert!(t.line_complete());
++        assert_eq!(t.steps.len(), 96);
++        assert!(!t.skip_mode);
++    }
++
 +    #[test]
 +    fn ascii_words_wrap_before_the_word_instead_of_splitting_it() {
 +        let mut t = with_window(70, 600);
