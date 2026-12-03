@@ -41,7 +41,23 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 +            }
 +        }
 @@ -1179,0 +1215,17 @@
-
++    #[test]
++    fn ascii_words_wrap_before_the_word_instead_of_splitting_it() {
++        let mut t = with_window(70, 600);
++        t.font.sx = 16;
++        t.font.sy = 16;
++        t.append_text(b"one world");
++        t.advance_reveal(0, false, false);
++        let positions: Vec<_> = t.steps.iter().filter_map(|step| match step {
++            TextStep::Glyph(glyph) => Some((glyph.x, glyph.y)),
++            _ => None,
++        }).collect();
++        assert_eq!(positions, [
++            (0, 0), (8, 0), (16, 0), (24, 0),
++            (0, 16), (8, 16), (16, 16), (24, 16), (32, 16),
++        ]);
++    }
++
 
 @@ -1301,0 +1354,16 @@
 +    #[test]
@@ -60,23 +76,6 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 +        assert!(t.line_complete());
 +        assert_eq!(t.steps.len(), 96);
 +        assert!(!t.skip_mode);
-+    }
-+
-+    #[test]
-+    fn ascii_words_wrap_before_the_word_instead_of_splitting_it() {
-+        let mut t = with_window(70, 600);
-+        t.font.sx = 16;
-+        t.font.sy = 16;
-+        t.append_text(b"one world");
-+        t.advance_reveal(0, false, false);
-+        let positions: Vec<_> = t.steps.iter().filter_map(|step| match step {
-+            TextStep::Glyph(glyph) => Some((glyph.x, glyph.y)),
-+            _ => None,
-+        }).collect();
-+        assert_eq!(positions, [
-+            (0, 0), (8, 0), (16, 0), (24, 0),
-+            (0, 16), (8, 16), (16, 16), (24, 16), (32, 16),
-+        ]);
 +    }
 +
 
