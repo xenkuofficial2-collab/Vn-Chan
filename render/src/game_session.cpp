@@ -178,6 +178,7 @@ void GameSession::screenModes() {
 }
 
 void GameSession::step() {
+    const auto perfStepStart = std::chrono::steady_clock::now();
     using State = cs2::ScenePlayer::State;
     auto& p = game_->player();
     for (const auto& s : game_->windowScript().takeSends()) {
@@ -322,6 +323,11 @@ void GameSession::step() {
     // window's state (speaker, colours) as the frame will show it.
     game_->syncWindowEvents();
     syncRenderer();
+    const double stepMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - perfStepStart).count();
+    if (stepMs >= 16.7) {
+        std::fprintf(stderr, "[VnChanStepSpike] frame=%llu step_ms=%.3f skipping=%d jumping=%d\\n",
+                     static_cast<unsigned long long>(game_->player().frame()), stepMs, skipping_ || forceSkip_, jumping_);
+    }
 }
 
 void GameSession::syncRenderer() {
