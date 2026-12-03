@@ -4428,7 +4428,7 @@ diff --git a/crates/yu-engine/src/engine.rs b/crates/yu-engine/src/engine.rs
 diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 --- a/crates/yu-rt/src/text.rs
 +++ b/crates/yu-rt/src/text.rs
-@@ -377,0 +377,20 @@
+@@ -377,0 +377,21 @@
 +    /// Rendering-only frame: carries newly committed glyphs without copying
 +    /// the ever-growing diagnostic byte/flag buffers on every reveal tick.
 +    #[must_use]
