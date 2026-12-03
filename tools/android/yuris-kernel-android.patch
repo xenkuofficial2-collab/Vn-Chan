@@ -1824,3 +1824,300 @@ diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
 +pub fn check_face(source: &FontSource, face: FaceId) -> Result<(), Diag> {
 +    source.face_info(face).map(|_| ())
 +}
+
+diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/text_gpu.rs
+--- a/crates/yu-render/wgpu/src/text_gpu.rs
++++ b/crates/yu-render/wgpu/src/text_gpu.rs
+@@ -378,0 +378,54 @@
++
++const TEXT_TILE_SIZE: u32 = 8;
++
++#[repr(C)]
++#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
++struct GpuTile {
++    x: u32,
++    y: u32,
++    first: u32,
++    count: u32,
++}
++
++/// Build disjoint 8x8 work tiles. Each tile keeps every intersecting draw in
++/// original order, so each output pixel observes exactly the same blend order
++/// while independent pixels execute in parallel.
++fn build_tiles(draws: &[GpuDraw], width: u32, height: u32) -> (Vec<GpuTile>, Vec<u32>) {
++    let mut bins: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
++    for (index, draw) in draws.iter().enumerate() {
++        let x0 = i64::from(draw.x).max(0).min(i64::from(width)) as u32;
++        let y0 = i64::from(draw.y).max(0).min(i64::from(height)) as u32;
++        let x1 = (i64::from(draw.x) + i64::from(draw.w))
++            .max(0).min(i64::from(width)) as u32;
++        let y1 = (i64::from(draw.y) + i64::from(draw.h))
++            .max(0).min(i64::from(height)) as u32;
++        if x1 <= x0 || y1 <= y0 {
++            continue;
++        }
++        for ty in (y0 / TEXT_TILE_SIZE)..=((y1 - 1) / TEXT_TILE_SIZE) {
++            for tx in (x0 / TEXT_TILE_SIZE)..=((x1 - 1) / TEXT_TILE_SIZE) {
++                bins.entry((tx * TEXT_TILE_SIZE, ty * TEXT_TILE_SIZE))
++                    .or_default().push(index as u32);
++            }
++        }
++    }
++    let mut tiles = Vec::with_capacity(bins.len());
++    let mut indices = Vec::new();
++    for ((x, y), draws_for_tile) in bins {
++        let first = indices.len() as u32;
++        let count = draws_for_tile.len() as u32;
++        indices.extend(draws_for_tile);
++        tiles.push(GpuTile { x, y, first, count });
++    }
++    (tiles, indices)
++}
++
++#[cfg(test)]
++mod tile_tests {
++    use super::*;
++
++    fn draw(x: i32, y: i32, w: u32, h: u32) -> GpuDraw {
++        GpuDraw { x, y, w, h, ax: 0, ay: 0, blend: 1, pad: 0 }
++    }
++
++    #[test]
++    fn tiles_keep_intersecting_draws_in_original_order() {
++        let draws = [draw(0, 0, 10, 10), draw(4, 4, 10, 10), draw(20, 0, 8, 8)];
++        let (tiles, indices) = build_tiles(&draws, 32, 16);
++        let first = tiles.iter().find(|tile| (tile.x, tile.y) == (0, 0)).unwrap();
++        let first_indices = &indices[first.first as usize..(first.first + first.count) as usize];
++        assert_eq!(first_indices, [0, 1]);
++        for tile in &tiles {
++            let slice = &indices[tile.first as usize..(tile.first + tile.count) as usize];
++            assert!(slice.windows(2).all(|pair| pair[0] < pair[1]));
++        }
++    }
++
++    #[test]
++    fn tiles_clip_offscreen_draws_and_skip_empty_regions() {
++        let draws = [draw(-5, -5, 10, 10), draw(40, 40, 4, 4)];
++        let (tiles, indices) = build_tiles(&draws, 16, 16);
++        assert_eq!(tiles.len(), 1);
++        assert_eq!(indices, [0]);
++        assert_eq!((tiles[0].x, tiles[0].y), (0, 0));
++    }
++}
+@@ -387 +441 @@
+-    pub draw_count: u32,
++    pub tile_count: u32,
+@@ -468,0 +522,20 @@
++                    wgpu::BindGroupLayoutEntry {
++                        binding: 4,
++                        visibility: wgpu::ShaderStages::COMPUTE,
++                        ty: wgpu::BindingType::Buffer {
++                            ty: wgpu::BufferBindingType::Storage { read_only: true },
++                            has_dynamic_offset: false,
++                            min_binding_size: None,
++                        },
++                        count: None,
++                    },
++                    wgpu::BindGroupLayoutEntry {
++                        binding: 5,
++                        visibility: wgpu::ShaderStages::COMPUTE,
++                        ty: wgpu::BindingType::Buffer {
++                            ty: wgpu::BufferBindingType::Storage { read_only: true },
++                            has_dynamic_offset: false,
++                            min_binding_size: None,
++                        },
++                        count: None,
++                    },
+@@ -591,1 +665,2 @@
+         for (page, draws) in by_page {
++            let (tiles, tile_indices) = build_tiles(&draws, width, height);
+@@ -601,2 +676,24 @@
+             ctx.queue
+                 .write_buffer(&draw_buf, 0, bytemuck::cast_slice(&draws));
+-            let draw_count = draws.len() as u32;
++            let tile_bytes = (tiles.len() * std::mem::size_of::<GpuTile>()).max(4) as u64;
++            let index_bytes = (tile_indices.len() * std::mem::size_of::<u32>()).max(4) as u64;
++            draw_bytes_total += tile_bytes as usize + index_bytes as usize;
++            let tile_buf = ctx.device.create_buffer(&wgpu::BufferDescriptor {
++                label: Some("yu-backend-wgpu text tiles"),
++                size: tile_bytes,
++                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
++                mapped_at_creation: false,
++            });
++            if !tiles.is_empty() {
++                ctx.queue.write_buffer(&tile_buf, 0, bytemuck::cast_slice(&tiles));
++            }
++            let index_buf = ctx.device.create_buffer(&wgpu::BufferDescriptor {
++                label: Some("yu-backend-wgpu text tile draw indices"),
++                size: index_bytes,
++                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
++                mapped_at_creation: false,
++            });
++            if !tile_indices.is_empty() {
++                ctx.queue.write_buffer(&index_buf, 0, bytemuck::cast_slice(&tile_indices));
++            }
++            let tile_count = tiles.len() as u32;
+@@ -610,1 +707,1 @@
+-                .write_buffer(&count_buf, 0, &draw_count.to_le_bytes());
++                .write_buffer(&count_buf, 0, &tile_count.to_le_bytes());
+@@ -631,0 +728,8 @@
++                    wgpu::BindGroupEntry {
++                        binding: 4,
++                        resource: tile_buf.as_entire_binding(),
++                    },
++                    wgpu::BindGroupEntry {
++                        binding: 5,
++                        resource: index_buf.as_entire_binding(),
++                    },
+@@ -637,1 +742,1 @@
+-                draw_count,
++                tile_count,
+@@ -715,1 +820,1 @@
+-            pass.dispatch_workgroups(1, 1, 1);
++            pass.dispatch_workgroups(job.tile_count, 1, 1);
+diff --git a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl b/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
+--- a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
++++ b/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
+@@ -17,0 +17,8 @@
++
++struct Tile {
++    x: u32,
++    y: u32,
++    first: u32,
++    count: u32,
++};
+@@ -22,0 +30,2 @@
++@group(0) @binding(4) var<storage, read> tiles: array<Tile>;
++@group(0) @binding(5) var<storage, read> tile_draw_indices: array<u32>;
+@@ -35,61 +45,69 @@
+-fn main(@builtin(local_invocation_index) tid: u32) {
+-    // 单个 workgroup 按 draw 顺序串行:CPU paint_draw_refs is ordered,
+-    // multiple workgroups writing overlapping glyphs can make results scheduler-dependent.
+-    let dims = textureDimensions(dst_tex);
+-    for (var di = 0u; di < draw_count; di = di + 1u) {
+-        let d = draws[di];
+-        let n = d.w * d.h;
+-        for (var i = tid; i < n; i = i + 64u) {
+-            let sx = i % d.w;
+-            let sy = i / d.w;
+-            let dx = d.x + i32(sx);
+-            let dy = d.y + i32(sy);
+-            if (dx < 0 || dy < 0 || u32(dx) >= dims.x || u32(dy) >= dims.y) {
+-                continue;
+-            }
+-            let s = textureLoad(atlas_tex, vec2<i32>(i32(d.ax + sx), i32(d.ay + sy)), 0);
+-            let sa = s.a;
+-            let sr = s.r;
+-            let sg = s.g;
+-            let sb = s.b;
+-            var orr = sr;
+-            var og = sg;
+-            var ob = sb;
+-            var oa = sa;
+-            if (d.blend != 0u) {
+-                // Rgba::over: a==0 keeps dst; a==255 directly uses src; otherwise formula.
+-                if (sa == 0u) {
+-                    continue;
+-                }
+-                if (sa != 255u) {
+-                    let dv = textureLoad(dst_tex, vec2<i32>(dx, dy));
+-                    let da = u8_of(dv.a);
+-                    oa = sa + da * (255u - sa) / 255u;
+-                    if (oa == 0u) {
+-                        orr = 0u;
+-                        og = 0u;
+-                        ob = 0u;
+-                    } else {
+-                        let dr = u8_of(dv.r);
+-                        let dg = u8_of(dv.g);
+-                        let db = u8_of(dv.b);
+-                        orr = over_channel(sr, dr, sa, da, oa);
+-                        og = over_channel(sg, dg, sa, da, oa);
+-                        ob = over_channel(sb, db, sa, da, oa);
+-                    }
+-                }
+-            }
+-            textureStore(
+-                dst_tex,
+-                vec2<i32>(dx, dy),
+-                vec4<f32>(
+-                    f32(orr) / 255.0,
+-                    f32(og) / 255.0,
+-                    f32(ob) / 255.0,
+-                    f32(oa) / 255.0,
+-                ),
+-            );
+-        }
+-        workgroupBarrier();
+-    }
+-}
++fn main(
++    @builtin(workgroup_id) workgroup: vec3<u32>,
++    @builtin(local_invocation_id) local: vec3<u32>,
++) {
++    if (workgroup.x >= draw_count) { return; }
++    let tile = tiles[workgroup.x];
++    let px = tile.x + local.x;
++    let py = tile.y + local.y;
++    let dims = textureDimensions(dst_tex);
++    if (px >= dims.x || py >= dims.y) { return; }
++
++    var touched = false;
++    var orr = 0u;
++    var og = 0u;
++    var ob = 0u;
++    var oa = 0u;
++    for (var j = 0u; j < tile.count; j = j + 1u) {
++        let di = tile_draw_indices[tile.first + j];
++        let d = draws[di];
++        let sx = i32(px) - d.x;
++        let sy = i32(py) - d.y;
++        if (sx < 0 || sy < 0 || u32(sx) >= d.w || u32(sy) >= d.h) {
++            continue;
++        }
++        let s = textureLoad(atlas_tex, vec2<i32>(i32(d.ax) + sx, i32(d.ay) + sy), 0);
++        let sa = s.a;
++        if (d.blend != 0u && sa == 0u) { continue; }
++        let sr = s.r;
++        let sg = s.g;
++        let sb = s.b;
++        if (d.blend != 0u && sa != 255u) {
++            if (!touched) {
++                let dv = textureLoad(dst_tex, vec2<i32>(i32(px), i32(py)));
++                oa = u8_of(dv.a);
++                orr = u8_of(dv.r);
++                og = u8_of(dv.g);
++                ob = u8_of(dv.b);
++            }
++            let next_a = sa + oa * (255u - sa) / 255u;
++            if (next_a == 0u) {
++                orr = 0u;
++                og = 0u;
++                ob = 0u;
++            } else {
++                orr = over_channel(sr, orr, sa, oa, next_a);
++                og = over_channel(sg, og, sa, oa, next_a);
++                ob = over_channel(sb, ob, sa, oa, next_a);
++            }
++            oa = next_a;
++        } else {
++            orr = sr;
++            og = sg;
++            ob = sb;
++            oa = sa;
++        }
++        touched = true;
++    }
++    if (touched) {
++        textureStore(
++            dst_tex,
++            vec2<i32>(i32(px), i32(py)),
++            vec4<f32>(
++                f32(orr) / 255.0,
++                f32(og) / 255.0,
++                f32(ob) / 255.0,
++                f32(oa) / 255.0,
++            ),
++        );
++    }
++}
