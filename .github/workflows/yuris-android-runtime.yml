@@ -76,6 +76,8 @@ jobs:
           # This maintained patch intentionally has zero context; the upstream commit is pinned above.
           git -C "$upstream" apply --unidiff-zero --check "$GITHUB_WORKSPACE/tools/android/yuris-kernel-android.patch"
           git -C "$upstream" apply --unidiff-zero "$GITHUB_WORKSPACE/tools/android/yuris-kernel-android.patch"
+          git -C "$upstream" apply --unidiff-zero --check "$GITHUB_WORKSPACE/tools/android/yuris-kernel-text-base.patch"
+          git -C "$upstream" apply --unidiff-zero "$GITHUB_WORKSPACE/tools/android/yuris-kernel-text-base.patch"
           git -C "$upstream" --no-pager diff --stat
 
   build-android-runtime:
