@@ -1991,8 +1991,8 @@ diff --git a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl b/crates/yu-rende
 +@group(0) @binding(5) var<storage, read> tile_draw_indices: array<u32>;
 @@ -35,61 +44,70 @@
 -fn main(@builtin(local_invocation_index) tid: u32) {
--    // 单个 workgroup 按 draw 顺序串行:CPU paint_draw_refs is ordered,
--    // multiple workgroups writing overlapping glyphs can make results scheduler-dependent.
+-    // 单个 workgroup 按 draw 顺序串行:CPU `paint_draw_refs` 是有序的,
+-    // 多个 workgroup 并行写重叠字形会让最终像素取决于调度顺序。
 -    let dims = textureDimensions(dst_tex);
 -    for (var di = 0u; di < draw_count; di = di + 1u) {
 -        let d = draws[di];
