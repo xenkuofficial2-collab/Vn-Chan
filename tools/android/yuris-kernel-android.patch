@@ -2029,7 +2029,7 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
              return Err("text.gpu.no_glyphs".to_string());
          }
 +        self.persistent_glyph_keys.retain(|_, (weak, _)| weak.strong_count() > 0);
-@@ -582,7 +597,7 @@
+@@ -582,1 +597,1 @@
 -            let key = glyph_keys.key_for(&placement.image);
 +            let key = glyph_keys.key_for(&placement.image, &mut self.persistent_glyph_keys);
 diff --git a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl b/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
