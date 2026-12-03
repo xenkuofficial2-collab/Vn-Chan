@@ -2015,7 +2015,7 @@ diff --git a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl b/crates/yu-rende
 -            var ob = sb;
 -            var oa = sa;
 -            if (d.blend != 0u) {
--                // Rgba::over: a==0 keeps dst; a==255 directly uses src; otherwise formula.
+-                // `Rgba::over`: a==0 保持 dst;a==255 直接 src;否则按公式。
 -                if (sa == 0u) {
 -                    continue;
 -                }
