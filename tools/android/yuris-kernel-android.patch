@@ -1976,6 +1976,57 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 @@ -715,1 +841,1 @@
 -            pass.dispatch_workgroups(1, 1, 1);
 +            pass.dispatch_workgroups(job.tile_count, 1, 1);
+@@ -31,1 +31,1 @@
+-use std::sync::Arc;
++use std::sync::{Arc, Weak};
+@@ -112,6 +112,13 @@
+ struct GlyphKeyCache {
+     by_ptr: HashMap<usize, GlyphAtlasKey>,
+     unique: BTreeSet<GlyphAtlasKey>,
+ }
++
++type PersistentGlyphKeys = HashMap<usize, (Weak<yu_font::GlyphImage>, GlyphAtlasKey)>;
+@@ -126,7 +133,21 @@
+-    fn key_for(&mut self, image: &Arc<yu_font::GlyphImage>) -> GlyphAtlasKey {
++    fn key_for(
++        &mut self,
++        image: &Arc<yu_font::GlyphImage>,
++        persistent: &mut PersistentGlyphKeys,
++    ) -> GlyphAtlasKey {
+         let ptr = Arc::as_ptr(image) as usize;
+         if let Some(key) = self.by_ptr.get(&ptr) {
+             return *key;
+         }
+-        let key = GlyphAtlasKey::of(image);
++        let key = match persistent.get(&ptr) {
++            Some((weak, key)) if weak.upgrade().is_some_and(|cached| Arc::ptr_eq(&cached, image)) => *key,
++            _ => {
++                let key = GlyphAtlasKey::of(image);
++                persistent.insert(ptr, (Arc::downgrade(image), key));
++                key
++            }
++        };
+         self.by_ptr.insert(ptr, key);
+         self.unique.insert(key);
+         key
+@@ -401,6 +422,7 @@
+     cache: BTreeMap<LayerId, Entry>,
+     atlas: GlyphAtlas,
++    persistent_glyph_keys: PersistentGlyphKeys,
+     clock: u64,
+@@ -438,6 +460,7 @@
+             cache: BTreeMap::new(),
+             atlas: GlyphAtlas::new(),
++            persistent_glyph_keys: HashMap::new(),
+             clock: 0,
+@@ -475,6 +498,7 @@
+     pub fn clear(&mut self) {
+         self.cache.clear();
++        self.persistent_glyph_keys.clear();
+         // 引擎重启 = 新运行代际:图集里的字形属于上一局的字体/文本,
+@@ -592,7 +616,7 @@
+-            let key = glyph_keys.key_for(&placement.image);
++            let key = glyph_keys.key_for(&placement.image, &mut self.persistent_glyph_keys);
 diff --git a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl b/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
 --- a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
 +++ b/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
