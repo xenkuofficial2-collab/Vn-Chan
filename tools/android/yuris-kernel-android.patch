@@ -66,7 +66,7 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 +        ]);
 +    }
 +
-@@ -1301,0 +1357,18 @@
+@@ -1301,0 +1357,20 @@
 +    #[test]
 +    fn skip_reveals_long_lines_in_bounded_batches_after_release() {
 +        let mut t = with_window(2_000, 600);
