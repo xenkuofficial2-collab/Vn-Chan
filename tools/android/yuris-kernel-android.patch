@@ -52,7 +52,7 @@ diff --git a/crates/yu-rt/src/text.rs b/crates/yu-rt/src/text.rs
 diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
 --- a/crates/yu-font/src/render.rs
 +++ b/crates/yu-font/src/render.rs
-@@ -1,792 +1,962 @@
+@@ -1,792 +1,979 @@
 -//! Style composition: outline, shadow, color/gradient, rotation, composite.
 -//!
 -//! Fixed pipeline (see `docs/font-contract.md`):
