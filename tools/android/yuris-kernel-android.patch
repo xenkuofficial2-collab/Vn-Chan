@@ -1828,7 +1828,7 @@ diff --git a/crates/yu-font/src/render.rs b/crates/yu-font/src/render.rs
 diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/text_gpu.rs
 --- a/crates/yu-render/wgpu/src/text_gpu.rs
 +++ b/crates/yu-render/wgpu/src/text_gpu.rs
-@@ -378,0 +378,54 @@
+@@ -378,0 +378,75 @@
 +
 +const TEXT_TILE_SIZE: u32 = 8;
 +
@@ -1904,10 +1904,10 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 +        assert_eq!((tiles[0].x, tiles[0].y), (0, 0));
 +    }
 +}
-@@ -387 +441 @@
+@@ -387 +462 @@
 -    pub draw_count: u32,
 +    pub tile_count: u32,
-@@ -468,0 +522,20 @@
+@@ -468,0 +543,20 @@
 +                    wgpu::BindGroupLayoutEntry {
 +                        binding: 4,
 +                        visibility: wgpu::ShaderStages::COMPUTE,
@@ -1928,10 +1928,10 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 +                        },
 +                        count: None,
 +                    },
-@@ -591,1 +665,2 @@
+@@ -591,1 +686,2 @@
          for (page, draws) in by_page {
 +            let (tiles, tile_indices) = build_tiles(&draws, width, height);
-@@ -601,2 +676,24 @@
+@@ -601,3 +697,24 @@
              ctx.queue
                  .write_buffer(&draw_buf, 0, bytemuck::cast_slice(&draws));
 -            let draw_count = draws.len() as u32;
@@ -1957,10 +1957,10 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 +                ctx.queue.write_buffer(&index_buf, 0, bytemuck::cast_slice(&tile_indices));
 +            }
 +            let tile_count = tiles.len() as u32;
-@@ -610,1 +707,1 @@
+@@ -610,1 +727,1 @@
 -                .write_buffer(&count_buf, 0, &draw_count.to_le_bytes());
 +                .write_buffer(&count_buf, 0, &tile_count.to_le_bytes());
-@@ -631,0 +728,8 @@
+@@ -631,0 +748,8 @@
 +                    wgpu::BindGroupEntry {
 +                        binding: 4,
 +                        resource: tile_buf.as_entire_binding(),
@@ -1969,16 +1969,16 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 +                        binding: 5,
 +                        resource: index_buf.as_entire_binding(),
 +                    },
-@@ -637,1 +742,1 @@
+@@ -637,1 +762,1 @@
 -                draw_count,
 +                tile_count,
-@@ -715,1 +820,1 @@
+@@ -715,1 +840,1 @@
 -            pass.dispatch_workgroups(1, 1, 1);
 +            pass.dispatch_workgroups(job.tile_count, 1, 1);
 diff --git a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl b/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
 --- a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
 +++ b/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
-@@ -17,0 +17,8 @@
+@@ -17,0 +17,7 @@
 +
 +struct Tile {
 +    x: u32,
@@ -1986,10 +1986,10 @@ diff --git a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl b/crates/yu-rende
 +    first: u32,
 +    count: u32,
 +};
-@@ -22,0 +30,2 @@
+@@ -22,0 +29,2 @@
 +@group(0) @binding(4) var<storage, read> tiles: array<Tile>;
 +@group(0) @binding(5) var<storage, read> tile_draw_indices: array<u32>;
-@@ -35,61 +45,69 @@
+@@ -35,61 +44,70 @@
 -fn main(@builtin(local_invocation_index) tid: u32) {
 -    // 单个 workgroup 按 draw 顺序串行:CPU paint_draw_refs is ordered,
 -    // multiple workgroups writing overlapping glyphs can make results scheduler-dependent.
