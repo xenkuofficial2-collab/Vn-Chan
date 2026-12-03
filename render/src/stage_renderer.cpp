@@ -3370,14 +3370,14 @@ void StageRenderer::render(const cs2::Stage& stage, uint64_t frame, int width, i
     const double uiMs = perfUiNanoseconds_ / 1e6;
     if (frameMs >= 16.7 || edgeMs >= 2.0 || uiMs >= 8.0 || rollovers != 0) {
         std::fprintf(stderr,
-                     "[VnChanPerfSpike] frame=%llu render_ms=%.3f ui_ms=%.3f edge_ms=%.3f edge_hits=%llu edge_misses=%llu atlas_uploads=%llu atlas_upload_kib=%llu atlas_rollovers=%llu glyph_quads=%llu glyph_flushes=%llu glyph_vertices=%llu\\n",
+                     "[VnChanPerfSpike] frame=%llu render_ms=%.3f ui_ms=%.3f edge_ms=%.3f edge_hits=%llu edge_misses=%llu atlas_uploads=%llu atlas_upload_kib=%llu atlas_rollovers=%llu glyph_quads=%llu glyph_flushes=%llu glyph_vertices=%llu\n",
                      static_cast<unsigned long long>(frame), frameMs, uiMs, edgeMs,
                      static_cast<unsigned long long>(hits), static_cast<unsigned long long>(misses),
                      static_cast<unsigned long long>(uploads), static_cast<unsigned long long>(uploadBytes / 1024),
                      static_cast<unsigned long long>(rollovers), static_cast<unsigned long long>(perfGlyphQuads_),
                      static_cast<unsigned long long>(perfGlyphFlushes_), static_cast<unsigned long long>(perfGlyphVertices_));
     }
-    if (frame % 120 == 0) perfGlyphQuads_ = perfGlyphFlushes_ = perfGlyphVertices_ = 0;
+    perfGlyphQuads_ = perfGlyphFlushes_ = perfGlyphVertices_ = 0;
 }
 
 void StageRenderer::renderMovie(const uint8_t* rgba, int w, int h, bool changed, int width, int height, GLuint target) {
