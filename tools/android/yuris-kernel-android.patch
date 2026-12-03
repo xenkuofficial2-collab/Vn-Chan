@@ -2509,6 +2509,7 @@ diff --git a/crates/yu-render/wgpu/src/plan.rs b/crates/yu-render/wgpu/src/plan.
 +                } else {
 +                    draws.to_vec()
 +                };
++                let identity = text_gpu_identity(revision, signature, raw.hash, base_key);
 +                if let Some(target) = gpu_text.cached(&id, identity) {
 +                    merge_text_stats(
 +                        acc,
