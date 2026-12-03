@@ -1958,10 +1958,10 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 +                ctx.queue.write_buffer(&index_buf, 0, bytemuck::cast_slice(&tile_indices));
 +            }
 +            let tile_count = tiles.len() as u32;
-@@ -610,1 +727,1 @@
+@@ -610,1 +728,1 @@
 -                .write_buffer(&count_buf, 0, &draw_count.to_le_bytes());
 +                .write_buffer(&count_buf, 0, &tile_count.to_le_bytes());
-@@ -631,0 +748,8 @@
+@@ -631,0 +749,8 @@
 +                    wgpu::BindGroupEntry {
 +                        binding: 4,
 +                        resource: tile_buf.as_entire_binding(),
@@ -1970,10 +1970,10 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 +                        binding: 5,
 +                        resource: index_buf.as_entire_binding(),
 +                    },
-@@ -637,1 +762,2 @@
+@@ -637,1 +763,2 @@
                  draw_count,
 +                tile_count,
-@@ -715,1 +840,1 @@
+@@ -715,1 +841,1 @@
 -            pass.dispatch_workgroups(1, 1, 1);
 +            pass.dispatch_workgroups(job.tile_count, 1, 1);
 diff --git a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl b/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl
