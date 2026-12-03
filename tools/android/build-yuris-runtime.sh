@@ -45,13 +45,13 @@ if ! git -C "$WORK" apply --unidiff-zero --check "$ROOT/tools/android/yuris-kern
 fi
 git -C "$WORK" apply --unidiff-zero "$ROOT/tools/android/yuris-kernel-android.patch"
 
-# Run the pure-Rust glyph regression suite on the host before the slower Android
+# Run the pure-Rust font and dialogue-reveal regression suites on the host before the slower Android
 # cross-build. This checks that the optimized outline mask is byte-identical to
 # the previous exhaustive implementation without launching commercial game data.
 if [[ "${YURIS_RUN_FONT_TESTS:-1}" == "1" ]]; then
   (
     cd "$WORK"
-    cargo test --locked -p yu-font --lib
+    cargo test --locked -p yu-font -p yu-rt --lib
   )
 fi
 
