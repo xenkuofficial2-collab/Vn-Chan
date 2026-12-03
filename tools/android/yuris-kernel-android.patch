@@ -4386,7 +4386,7 @@ diff --git a/crates/yu-engine/src/engine.rs b/crates/yu-engine/src/engine.rs
              let same = vm.text_layer_id() == self.text_layer_seq.as_slice()
                  && vm.text_page_clear_seq() == self.text_page_seq;
 -            let since = if same { self.text_applied } else { 0 };
--            let frame = vm.text_frame_incremental(since);
+-            let frame = vm.text_frame(since);
 -            self.text_applied = frame.total_steps;
 -            self.text_page_seq = frame.page_clear_seq;
 -            self.text_layer_seq = frame.layer_id.clone();
@@ -4396,7 +4396,7 @@ diff --git a/crates/yu-engine/src/engine.rs b/crates/yu-engine/src/engine.rs
 +                None
 +            } else {
 +                let since = if same { self.text_applied } else { 0 };
-+                let frame = vm.text_frame(since);
++                let frame = vm.text_frame_incremental(since);
 +                self.text_applied = frame.total_steps;
 +                self.text_page_seq = frame.page_clear_seq;
 +                self.text_layer_seq = frame.layer_id.clone();
