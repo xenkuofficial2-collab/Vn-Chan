@@ -2864,7 +2864,7 @@ diff --git a/crates/yu-render/wgpu/src/shaders/text_glyph.wgsl b/crates/yu-rende
 diff --git a/crates/yu-render/wgpu/tests/wgpu.rs b/crates/yu-render/wgpu/tests/wgpu.rs
 --- a/crates/yu-render/wgpu/tests/wgpu.rs
 +++ b/crates/yu-render/wgpu/tests/wgpu.rs
-@@ -1408,93 +1408,96 @@
+@@ -1408,93 +1408,97 @@
 -fn text_layout_frames_match_soft_exactly() {
 -    let Some(mut gpu) = renderer_or_skip(store(&[])) else {
 -        return;
@@ -2959,11 +2959,12 @@ diff --git a/crates/yu-render/wgpu/tests/wgpu.rs b/crates/yu-render/wgpu/tests/w
 -
 -#[test]
 +fn text_layout_frames_match_soft_exactly() {
-+    let assets = [(b"base.png", png_bytes_for(64, 32, Rgba([0, 0, 0, 255])))];
-+    let Some(mut gpu) = renderer_or_skip(store(&assets)) else {
++    let assets: &[(&[u8], Vec<u8>)] =
++        &[(b"base.png", png_bytes_for(64, 32, Rgba([0, 0, 0, 255])))];
++    let Some(mut gpu) = renderer_or_skip(store(assets)) else {
 +        return;
 +    };
-+    let mut soft = SoftRenderer::new(store(&assets));
++    let mut soft = SoftRenderer::new(store(assets));
 +    if !soft.text_composer().available() {
 +        SKIPPED.fetch_add(1, Ordering::Relaxed);
 +        println!("SKIP text_layout_frames_match_soft_exactly: no system font");
