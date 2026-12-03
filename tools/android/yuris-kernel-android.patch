@@ -2305,7 +2305,7 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 diff --git a/crates/yu-render/wgpu/src/plan.rs b/crates/yu-render/wgpu/src/plan.rs
 --- a/crates/yu-render/wgpu/src/plan.rs
 +++ b/crates/yu-render/wgpu/src/plan.rs
-@@ -3711,155 +3711,251 @@
+@@ -3711,155 +3711,252 @@
 -        if let Some(gpu_text) = text_gpu.as_mut() {
 -            if !has_image_glyph && layout.is_none() && raw.is_identity() && !draws.is_empty() {
 -                let mut placements: Vec<yu_render_core::GlyphPlacement> = Vec::new();
