@@ -45,13 +45,14 @@ if ! git -C "$WORK" apply --unidiff-zero --check "$ROOT/tools/android/yuris-kern
 fi
 git -C "$WORK" apply --unidiff-zero "$ROOT/tools/android/yuris-kernel-android.patch"
 
-# Run the pure-Rust font and dialogue-reveal regression suites on the host before the slower Android
-# cross-build. This checks that the optimized outline mask is byte-identical to
-# the previous exhaustive implementation without launching commercial game data.
+# Run the font, bounded dialogue-reveal, and WGPU text parity regressions on
+# the host before the slower Android cross-build. The WGPU test verifies both
+# first-glyph and appended-glyph automatic dialogue frames against the CPU path.
 if [[ "${YURIS_RUN_FONT_TESTS:-1}" == "1" ]]; then
   (
     cd "$WORK"
     cargo test --locked -p yu-font -p yu-rt --lib
+    cargo test --locked -p yu-backend-wgpu --test wgpu text_layout_frames_match_soft_exactly
   )
 fi
 
