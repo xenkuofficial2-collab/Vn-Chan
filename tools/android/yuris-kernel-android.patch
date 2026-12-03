@@ -1935,7 +1935,7 @@ diff --git a/crates/yu-render/wgpu/src/text_gpu.rs b/crates/yu-render/wgpu/src/t
 @@ -601,3 +697,25 @@
              ctx.queue
                  .write_buffer(&draw_buf, 0, bytemuck::cast_slice(&draws));
-+            let draw_count = draws.len() as u32;
+             let draw_count = draws.len() as u32;
 +            let tile_bytes = (tiles.len() * std::mem::size_of::<GpuTile>()).max(4) as u64;
 +            let index_bytes = (tile_indices.len() * std::mem::size_of::<u32>()).max(4) as u64;
 +            draw_bytes_total += tile_bytes as usize + index_bytes as usize;
